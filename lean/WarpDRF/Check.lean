@@ -181,6 +181,108 @@ theorem drf_check_sound {trace : List Event} (h : drf_check trace = true) : MemD
   · exact Or.inl (hbb_sound h1)
   · exact Or.inr (hbb_sound h1)
 
+/-! The check is also complete, so a trace it rejects is not memory DRF. -/
+
+theorem conflictb_sound {a b : AccessVal} (h : conflictb a b = true) : Conflict a b := by
+  simp only [conflictb, Bool.and_eq_true, Bool.or_eq_true, Bool.not_eq_true',
+    beq_eq_false_iff_ne, beq_iff_eq, ne_eq] at h
+  obtain ⟨⟨hown, hidx⟩, hmode⟩ := h
+  rcases hmode with hw | hw
+  · refine Conflict.conflict_l hown hidx ?_
+    cases hm : a.av_mode with
+    | m_write => rfl
+    | m_read => simp [is_write, hm] at hw
+  · refine Conflict.conflict_r hown hidx ?_
+    cases hm : b.av_mode with
+    | m_write => rfl
+    | m_read => simp [is_write, hm] at hw
+
+theorem involvesb_complete {e : Event} {t : Nat} (h : involves e t) : involvesb e t = true := by
+  cases e with
+  | Memory o => simpa [involvesb, involves] using h
+  | Sync i group => simpa [involvesb, involves] using h
+  | Link actors => simpa [involvesb, involves] using h
+
+theorem involves_event_threads {e : Event} {t : Nat} (h : involves e t) :
+    t ∈ event_threads e := by
+  cases e with
+  | Memory o =>
+      have h' : o.access.av_owner = t := h
+      simp [event_threads, h']
+  | Sync i group => exact h.2
+  | Link actors => exact h
+
+theorem hb_stepb_complete {trace : List Event} {i j : Nat} (h : hb_step trace i j) :
+    hb_stepb trace i j = true := by
+  obtain ⟨hlt, e, f, t, he, hf, het, hft⟩ := h
+  simp only [hb_stepb, he, hf, Bool.and_eq_true, decide_eq_true_eq, List.any_eq_true]
+  exact ⟨hlt, t, involves_event_threads het, involvesb_complete het, involvesb_complete hft⟩
+
+theorem hb_from_mono {trace : List Event} {i k : Nat} (n : Nat)
+    (h : k ∈ hb_from trace i n) : k ∈ hb_from trace i (n + 1) := by
+  simp only [hb_from]
+  split
+  · exact List.mem_cons_of_mem _ h
+  · exact h
+
+theorem hb_from_complete {trace : List Event} {i : Nat} : ∀ (n : Nat) {k : Nat},
+    k < n → hb trace i k → k ∈ hb_from trace i n := by
+  intro n
+  induction n with
+  | zero => intro k hk; omega
+  | succ n ih =>
+      intro k hk hhb
+      by_cases hkn : k < n
+      · exact hb_from_mono n (ih hkn hhb)
+      · have hk' : k = n := by omega
+        subst hk'
+        have hcond : (hb_stepb trace i k ||
+            (hb_from trace i k).any (fun m => hb_stepb trace m k)) = true := by
+          cases hhb with
+          | single hstep => simp [hb_stepb_complete hstep]
+          | tail hfirst hstep =>
+              rename_i m
+              have hm : m < k := hstep.1
+              simp only [Bool.or_eq_true, List.any_eq_true]
+              exact Or.inr ⟨m, ih hm hfirst, hb_stepb_complete hstep⟩
+        simp only [hb_from, hcond, if_true]
+        exact List.mem_cons_self
+
+theorem hbb_complete {trace : List Event} {i j : Nat} (h : hb trace i j) :
+    hbb trace i j = true := by
+  simp only [hbb, List.contains_iff_mem]
+  exact hb_from_complete (j + 1) (Nat.lt_succ_self j) h
+
+theorem drf_check_complete {trace : List Event} (h : MemDRF trace) : drf_check trace = true := by
+  simp only [drf_check, List.all_eq_true, List.mem_range]
+  intro i _ j _
+  cases he : trace[i]? with
+  | none => rfl
+  | some e =>
+      cases e with
+      | Sync _ _ => rfl
+      | Link _ => rfl
+      | Memory x =>
+          cases hf : trace[j]? with
+          | none => rfl
+          | some f =>
+              cases f with
+              | Sync _ _ => rfl
+              | Link _ => rfl
+              | Memory y =>
+                  cases hc : conflictb x.access y.access with
+                  | false => simp [hc]
+                  | true =>
+                      rcases h i j x y he hf (conflictb_sound hc) with hhb | hhb
+                      · simp [hc, hbb_complete hhb]
+                      · simp [hc, hbb_complete hhb]
+
+theorem drf_check_refutes {trace : List Event} (h : drf_check trace = false) :
+    ¬ MemDRF trace := by
+  intro hdrf
+  rw [drf_check_complete hdrf] at h
+  cases h
+
 /-! The result of a run, in a form with decidable equality. -/
 
 /-- The code of a thread that is done: `true` for `Skip`, `false` for
