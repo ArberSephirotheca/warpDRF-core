@@ -41,7 +41,8 @@ jobs:
             endGroup
             startGroup "Dune, the standard library and Aniceto"
               opam update -y
-              opam install -y 'dune>=3.21' rocq-stdlib
+              # dune finds the installed theories of Rocq 9 from 3.23 on
+              opam install -y 'dune>=3.23' rocq-stdlib
               opam pin add -y rocq-aniceto 'git+https://gitlab.com/cogumbreiro/aniceto-coq.git#93d736307ae1799f68c10aa6fb3fb61ee08232e3'
             endGroup
             startGroup "Build"
