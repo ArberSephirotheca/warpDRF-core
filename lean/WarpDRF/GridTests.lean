@@ -1,4 +1,4 @@
-import WarpDRF.Grid
+import WarpDRF.Phases
 import WarpDRF.AsyncTests
 
 /-
@@ -124,6 +124,58 @@ theorem rotate_participation : ∀ trace last,
 ordered: thread 1 reads the cell that thread 2 stores to. -/
 theorem rotate_warp_barrier_race : launch_race (grid.launch (rotate (SyncWarp 1))) :=
   launch_race_found (by decide +kernel)
+
+/-! The same guarantee from footprints, as a checker has them. -/
+
+/-- The footprints of `rotate`: in block phase 0 a thread loads `x[tid]` and
+stores to its cell of `s`; in block phase 1 it loads its neighbour's cell
+and stores to `out[tid]`. -/
+def rotate_wr (_ bp _ t a : Nat) : Bool :=
+  (bp == 0 && a == 100 + (t / 4 * 4 + t % 4)) || (bp == 1 && a == 50 + t)
+
+def rotate_rd (_ bp _ t a : Nat) : Bool :=
+  (bp == 0 && a == t) || (bp == 1 && a == 100 + (t / 4 * 4 + (t % 4 + 1) % 4))
+
+theorem rotate_race_free : race_free grid (Footprint.of rotate_wr rotate_rd) := by
+  intro t1 cp1 bp1 wp1 t2 cp2 bp2 wp2 a ht1 ht2 hne hblock hwr hacc hconc
+  obtain ⟨_, hbp, _⟩ := hconc
+  have hb : t1 / 4 = t2 / 4 := hblock
+  have h8a : t1 < 8 := ht1
+  have h8b : t2 < 8 := ht2
+  simp only [Footprint.of, Footprint.acc, rotate_wr, rotate_rd, Bool.or_eq_true,
+    Bool.and_eq_true, beq_iff_eq] at hwr hacc
+  omega
+
+theorem rotate_grid_free : grid_free grid (Footprint.of rotate_wr rotate_rd) := by
+  intro t1 cp1 bp1 wp1 t2 cp2 bp2 wp2 a ht1 ht2 hblock hwr hacc
+  exfalso
+  have hb : t1 / 4 ≠ t2 / 4 := hblock
+  have h8a : t1 < 8 := ht1
+  have h8b : t2 < 8 := ht2
+  simp only [Footprint.of, Footprint.acc, rotate_wr, rotate_rd, Bool.or_eq_true,
+    Bool.and_eq_true, beq_iff_eq] at hwr hacc
+  omega
+
+/-- `rotate_result` again, this time without a look at the happens-before
+of the reference trace: the reference stays inside the footprints and has
+complete participation, and the footprints meet Condition 1. -/
+theorem rotate_result_from_footprints : ∀ trace last,
+    sso_completed ramp (grid.launch (rotate (SyncThreads 1))) trace last ∨
+      delayed_completed ramp (grid.launch (rotate (SyncThreads 1))) trace last →
+    out_cells.map (load ramp last.memory) = [8, 9, 10, 7, 12, 13, 14, 11] := by
+  intro trace last hdone
+  have h : (run 200 ramp (grid.launch (rotate (SyncThreads 1)))).map
+      (fun r => (scoped_complete grid.threads grid.scope (rotate (SyncThreads 1)) r.1,
+        conformsb grid rotate_wr rotate_rd r.1,
+        out_cells.map (load ramp r.2.memory))) =
+      some (true, true, [8, 9, 10, 7, 12, 13, 14, 11]) := by decide +kernel
+  obtain ⟨⟨reference_trace, reference_last⟩, hrun, hr⟩ := option_map_some h
+  simp only [Prod.mk.injEq] at hr
+  obtain ⟨_, _, hmem⟩ :=
+    footprint_agreement hrun (scoped_complete_sound hr.1) (conformsb_sound hr.2.1)
+      rotate_race_free rotate_grid_free hdone
+  rw [← hr.2.2]
+  exact List.map_congr_left (fun a _ => (hmem a).symm)
 
 /-! Nothing joins two blocks. -/
 

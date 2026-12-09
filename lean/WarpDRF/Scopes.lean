@@ -313,7 +313,7 @@ primitive, of the block for a block barrier. -/
 def ScopedParticipation (N : Nat) (scope : Nat → Nat → Nat) (c : Code)
     (trace : List Event) : Prop :=
   ∀ i group, Event.Sync i group ∈ trace →
-    ∃ s0 ∈ sites c, ∃ k, i.1 = ⟨scoped_label N s0.n k, s0.sync, s0.full⟩ ∧
+    ∃ s0 ∈ sites c, ∃ k, k < N ∧ i.1 = ⟨scoped_label N s0.n k, s0.sync, s0.full⟩ ∧
       ∀ t, t ∈ group ↔ t < N ∧ scope s0.n t = k
 
 /-- It is checked on the reference execution only: an execution with the
@@ -351,8 +351,8 @@ theorem scoped_complete_sound {N : Nat} {scope : Nat → Nat → Nat} {c : Code}
   have hg := List.all_eq_true.mp h _ hin
   simp only [complete_group, List.any_eq_true, Bool.and_eq_true, decide_eq_true_eq,
     List.all_eq_true, List.mem_range] at hg
-  obtain ⟨s0, hs0, k, _, ⟨hi, hlt⟩, hall⟩ := hg
-  refine ⟨s0, hs0, k, hi, ?_⟩
+  obtain ⟨s0, hs0, k, hk, ⟨hi, hlt⟩, hall⟩ := hg
+  refine ⟨s0, hs0, k, hk, hi, ?_⟩
   intro t
   constructor
   · intro ht

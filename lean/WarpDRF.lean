@@ -19,8 +19,10 @@ labelled for the thread's class, and proves that a group stays in its class
 and that classes no collective joins are never ordered. `Grid` is the
 instance for a grid of blocks with warp primitives, block barriers, cluster
 barriers and one copy of a shared array per block; the guarantees of
-`Agree`, `Delayed` and `AsyncAgree` apply to it as they are. `GridTests`
-holds its example kernels.
+`Agree`, `Delayed` and `AsyncAgree` apply to it as they are. `Phases`
+proves that footprints per phase that meet Condition 1, with complete
+participation, give the memory DRF the guarantees ask for. `GridTests`
+holds the example kernels.
 
 `./check.sh` builds the library and audits its axioms.
 -/
@@ -42,4 +44,5 @@ import WarpDRF.AsyncAgree
 import WarpDRF.AsyncTests
 import WarpDRF.Scopes
 import WarpDRF.Grid
+import WarpDRF.Phases
 import WarpDRF.GridTests
