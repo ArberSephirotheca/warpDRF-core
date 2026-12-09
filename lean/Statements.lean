@@ -604,4 +604,132 @@ theorem foreign_access_stuck {g : Geometry} {L : Layout} {c : Code} {fuel : Nat}
         (∀ trace last, ¬ device_completed g L input c trace last) :=
   WarpDRF.foreign_access_stuck
 
+/-! ## The barrier of PTX -/
+
+example {c : Code} : exited c = true ↔ (c = Code.Skip ∨ c = Code.Return) := exited_spec
+
+example (l : Level) (c : Code) :
+    waits_level l c =
+      match at_collective c with
+      | some (i, _, _) => decide (level_of i.1.n = l)
+      | none => false :=
+  rfl
+
+/-- The threads of the class that have not exited and do not wait at a
+barrier of the level; those that wait at one; and their release, each from
+the instance it waits at. -/
+example (g : Geometry) (i : Instance) (k : Nat) (codes : List Code) :
+    g.running i k codes =
+      pick g.scope i.1.n k (fun c => !exited c && !waits_level (level_of i.1.n) c) codes :=
+  rfl
+
+example (g : Geometry) (i : Instance) (k : Nat) (codes : List Code) :
+    g.waiting i k codes = pick g.scope i.1.n k (waits_level (level_of i.1.n)) codes := rfl
+
+example (g : Geometry) (i : Instance) (k : Nat) (codes : List Code) :
+    g.release_level i k codes =
+      codes.mapIdx (fun tid c =>
+        if g.scope i.1.n tid = k then
+          match at_collective c with
+          | some (j, _, _) =>
+              if level_of j.1.n = level_of i.1.n then
+                release_one j (class_values g.scope j k codes) tid c
+              else c
+          | none => c
+        else c) :=
+  rfl
+
+/-- The rule: a warp primitive as in `Levels`; a barrier of a block or a
+cluster when no thread of the class is running. -/
+example (g : Geometry) (i : Instance) (k : Nat) (codes : List Code) :
+    g.pfire i k codes =
+      match level_of i.1.n with
+      | Level.warp => g.fire i k codes
+      | _ =>
+          match g.present i k codes, g.running i k codes with
+          | _ :: _, [] => some (g.waiting i k codes, g.release_level i k codes)
+          | _, _ => none :=
+  rfl
+
+example (g : Geometry) (L : Layout) (input : Nat → Nat) (tid : Nat) (st : AState) :
+    padvance g L input (NAction.Thread tid) st = nadvance g L input (NAction.Thread tid) st :=
+  rfl
+
+example (g : Geometry) (L : Layout) (input : Nat → Nat) (tid dst : Nat) (land : Bool)
+    (st : AState) :
+    padvance g L input (NAction.Copy tid dst land) st =
+      nadvance g L input (NAction.Copy tid dst land) st := rfl
+
+example (g : Geometry) (L : Layout) (input : Nat → Nat) (i : Instance) (k : Nat)
+    (st : AState) :
+    padvance g L input (NAction.Collective i k) st =
+      match g.pfire i k st.base.threads with
+      | some (group, codes) =>
+          some (some (Event.Sync (named g.threads i k) group),
+            ⟨⟨st.base.memory, codes⟩, st.flights⟩)
+      | none => none :=
+  rfl
+
+example (g : Geometry) (L : Layout) (input : Nat → Nat) (tid : Nat) (st : ADState) :
+    pdadvance g L input (NAction.Thread tid) st = ndadvance g L input (NAction.Thread tid) st :=
+  rfl
+
+example (g : Geometry) (L : Layout) (input : Nat → Nat) (tid dst : Nat) (land : Bool)
+    (st : ADState) :
+    pdadvance g L input (NAction.Copy tid dst land) st =
+      ndadvance g L input (NAction.Copy tid dst land) st := rfl
+
+example (g : Geometry) (L : Layout) (input : Nat → Nat) (i : Instance) (k : Nat)
+    (st : ADState) :
+    pdadvance g L input (NAction.Collective i k) st =
+      match g.pfire i k st.d.dcodes with
+      | some (group, codes) =>
+          some (some (Event.Sync (named g.threads i k) group),
+            ⟨dfired i group codes st.d, st.flights⟩)
+      | none => none :=
+  rfl
+
+example (g : Geometry) (L : Layout) (input : Nat → Nat) (c : Code) (trace : List Event)
+    (last : State) :
+    ptx_completed g L input c trace last =
+      ∃ st, pdexecution g L input (ndinitial g c) trace st ∧
+        last = ⟨logical st.d, st.d.dcodes⟩ ∧ finished last ∧
+        ∀ tid, tid < st.d.dcodes.length → st.flights tid = [] := rfl
+
+theorem strict_ptx {g : Geometry} {L : Layout} {input : Nat → Nat} {st : AState}
+    {trace : List Event} {last : AState} :
+    nexecution g L input st trace last → pexecution g L input st trace last :=
+  WarpDRF.strict_ptx
+
+theorem strict_device_ptx {g : Geometry} {L : Layout} {input : Nat → Nat} {st : ADState}
+    {trace : List Event} {last : ADState} :
+    ndexecution g L input st trace last → pdexecution g L input st trace last :=
+  WarpDRF.strict_device_ptx
+
+theorem ptx_strict {g : Geometry} {L : Layout} {c : Code} {fuel : Nat} {input : Nat → Nat}
+    {reference_trace : List Event} {reference_last : AState} :
+    arun fuel input (g.launch c) = some (reference_trace, reference_last) →
+      MemDRF reference_trace → barriers_whole g reference_trace →
+      ∀ {trace : List Event} {last : AState},
+        pexecution g L input (ninitial g c) trace last →
+        nexecution g L input (ninitial g c) trace last :=
+  WarpDRF.ptx_strict
+
+theorem ptx_device_strict {g : Geometry} {L : Layout} {c : Code} {fuel : Nat}
+    {input : Nat → Nat} {reference_trace : List Event} {reference_last : AState} :
+    arun fuel input (g.launch c) = some (reference_trace, reference_last) →
+      MemDRF reference_trace → barriers_whole g reference_trace →
+      ∀ {trace : List Event} {last : ADState},
+        pdexecution g L input (ndinitial g c) trace last →
+        ndexecution g L input (ndinitial g c) trace last :=
+  WarpDRF.ptx_device_strict
+
+theorem ptx_guarantee {g : Geometry} {L : Layout} {c : Code} {fuel : Nat}
+    {input : Nat → Nat} {reference_trace : List Event} {reference_last : AState} :
+    arun fuel input (g.launch c) = some (reference_trace, reference_last) →
+      MemDRF reference_trace → barriers_whole g reference_trace →
+      ∀ {trace : List Event} {last : State}, ptx_completed g L input c trace last →
+        same_observations input reference_trace reference_last.base trace last :=
+  WarpDRF.ptx_guarantee
+
 end WarpDRF.Statements

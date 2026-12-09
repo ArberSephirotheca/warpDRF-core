@@ -34,10 +34,15 @@ memory and the shared memory of its own block. It has a reference with
 immediate visibility and a device with delayed visibility and asynchronous
 copies. Its executions are those of the embedding of `Grid` in which every
 such barrier has its whole class and every access is private, so the
-guarantees carry over, and a kernel that the embedding lets through with a
-part of a block at a barrier does not complete. `PlaceSteps` holds the
-lemmas that relabelling commutes with the steps of a thread, and
-`LevelsTests` the example kernels.
+guarantees carry over. That rule for barriers is the use a kernel has to
+make of them. `Barriers` has the rule of PTX, which waits for the threads
+that have not exited and knows a barrier by its number, not by its place
+in the kernel. For a kernel whose reference run has no race and has the
+whole class at every barrier, the executions under the two rules are the
+same, so the guarantee holds for the device with the barrier of PTX;
+`BarriersTests` has a kernel without a race in its reference run for which
+it does not. `PlaceSteps` holds the lemmas that relabelling commutes with
+the steps of a thread, and `LevelsTests` the example kernels of `Levels`.
 
 `Statements.lean`, next to this file, restates the headline theorems in full
 and proves each by the theorem it names. `./check.sh` builds the library,
@@ -68,3 +73,5 @@ import WarpDRF.GridTests
 import WarpDRF.PlaceSteps
 import WarpDRF.Levels
 import WarpDRF.LevelsTests
+import WarpDRF.Barriers
+import WarpDRF.BarriersTests

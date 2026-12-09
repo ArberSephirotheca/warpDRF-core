@@ -69,3 +69,8 @@ elab "#audit_axioms" : command => do
 #print axioms WarpDRF.reference_native
 #print axioms WarpDRF.partial_barrier_stuck
 #print axioms WarpDRF.foreign_access_stuck
+#print axioms WarpDRF.strict_ptx
+#print axioms WarpDRF.strict_device_ptx
+#print axioms WarpDRF.ptx_strict
+#print axioms WarpDRF.ptx_device_strict
+#print axioms WarpDRF.ptx_guarantee
