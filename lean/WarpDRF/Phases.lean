@@ -175,6 +175,51 @@ theorem ordered_by_phase {g : Geometry} {c : Code} {trace : List Event}
     rw [hi_eq, hj_eq]
     exact hgt
 
+theorem phase_mono (g : Geometry) (l : Level) (t : Nat) (trace : List Event) {i j : Nat}
+    (h : i ≤ j) : phase g l t (trace.take i) ≤ phase g l t (trace.take j) :=
+  (List.take_sublist_take_left h).countP_le
+
+/-- With complete participation, two threads of one class of a level are in
+the same phase of that level at every point of the trace. -/
+theorem phase_class {g : Geometry} {c : Code} {trace : List Event}
+    (hpart : ScopedParticipation g.threads g.scope c trace) {l : Level} {t u : Nat}
+    (ht : t < g.threads) (hu : u < g.threads) (hcls : g.cls l t = g.cls l u) (i : Nat) :
+    phase g l t (trace.take i) = phase g l u (trace.take i) := by
+  unfold phase
+  apply List.countP_congr
+  intro x hx
+  rw [ends_phase_class hpart ht hu hcls (List.mem_of_mem_take hx)]
+
+/-- An event of a thread in an earlier phase of a level happens before an
+event of a thread of the same class in a later phase. -/
+theorem hb_by_phase {g : Geometry} {c : Code} {trace : List Event}
+    (hpart : ScopedParticipation g.threads g.scope c trace) {l : Level} {i j : Nat}
+    {x y : Event} {t u : Nat}
+    (hi : trace[i]? = some x) (hj : trace[j]? = some y)
+    (hxt : involves x t) (hyu : involves y u)
+    (ht : t < g.threads) (hu : u < g.threads) (hcls : g.cls l t = g.cls l u)
+    (hlt : phase g l t (trace.take i) < phase g l u (trace.take j)) : hb trace i j := by
+  rw [phase_class hpart ht hu hcls i] at hlt
+  obtain ⟨m, b, him, hmj, hb', hpb⟩ := countP_take_lt _ trace i j hlt
+  have hbin : b ∈ trace := List.mem_of_getElem? hb'
+  have hpt : ends_phase g l t b = true := by
+    rw [ends_phase_class hpart ht hu hcls hbin]; exact hpb
+  cases b with
+  | Memory o => simp [ends_phase] at hpb
+  | Link actors => simp [ends_phase] at hpb
+  | Sync inst group =>
+      simp only [ends_phase, Bool.and_eq_true, decide_eq_true_eq] at hpb hpt
+      have hu_in : u ∈ group := by simpa using hpb.2
+      have ht_in : t ∈ group := by simpa using hpt.2
+      have s2 : hb_step trace m j :=
+        ⟨hmj, Event.Sync inst group, y, u, hb', hj, ⟨hpb.1.1, hu_in⟩, hyu⟩
+      by_cases heq : i = m
+      · subst heq
+        exact Relation.TransGen.single s2
+      · have s1 : hb_step trace i m :=
+          ⟨by omega, x, Event.Sync inst group, t, hi, hb', hxt, ⟨hpt.1.1, ht_in⟩⟩
+        exact Relation.TransGen.tail (Relation.TransGen.single s1) s2
+
 /-! Footprints. -/
 
 /-- The cells a thread may store to (`wr`) and load from (`rd`) in a phase:
@@ -222,44 +267,58 @@ def grid_free (g : Geometry) (F : Footprint) : Prop :=
     F.wr cp1 bp1 wp1 t1 a → F.acc cp2 bp2 wp2 t2 a →
     g.cluster t1 = g.cluster t2 ∧ cp1 ≠ cp2
 
+/-- A store of a thread and a conflicting access of another thread, each
+inside the footprint of its phases, are ordered. -/
+theorem plain_order {g : Geometry} {c : Code} {F : Footprint} {trace : List Event}
+    (hpart : ScopedParticipation g.threads g.scope c trace)
+    (hrace : race_free g F) (hgrid : grid_free g F) {i j : Nat} {e f : Observation}
+    (hi : trace[i]? = some (Event.Memory e)) (hj : trace[j]? = some (Event.Memory f))
+    (ht1 : e.access.av_owner < g.threads) (ht2 : f.access.av_owner < g.threads)
+    (howner : e.access.av_owner ≠ f.access.av_owner)
+    (hindex : e.access.av_index = f.access.av_index)
+    (hwr : F.wr (phase g Level.cluster e.access.av_owner (trace.take i))
+      (phase g Level.block e.access.av_owner (trace.take i))
+      (phase g Level.warp e.access.av_owner (trace.take i))
+      e.access.av_owner e.access.av_index)
+    (hacc : F.acc (phase g Level.cluster f.access.av_owner (trace.take j))
+      (phase g Level.block f.access.av_owner (trace.take j))
+      (phase g Level.warp f.access.av_owner (trace.take j))
+      f.access.av_owner f.access.av_index) :
+    hb trace i j ∨ hb trace j i := by
+  rw [← hindex] at hacc
+  by_cases hblock : g.block e.access.av_owner = g.block f.access.av_owner
+  · have hnc := hrace _ _ _ _ _ _ _ _ _ ht1 ht2 howner hblock hwr hacc
+    by_cases hcp : phase g Level.cluster e.access.av_owner (trace.take i) =
+        phase g Level.cluster f.access.av_owner (trace.take j)
+    · by_cases hbp : phase g Level.block e.access.av_owner (trace.take i) =
+          phase g Level.block f.access.av_owner (trace.take j)
+      · by_cases hwarp : g.warp e.access.av_owner = g.warp f.access.av_owner
+        · have hwp : phase g Level.warp e.access.av_owner (trace.take i) ≠
+              phase g Level.warp f.access.av_owner (trace.take j) :=
+            fun h => hnc ⟨hcp, hbp, Or.inr h⟩
+          exact ordered_by_phase hpart (l := Level.warp) hi hj ht1 ht2 hwarp hwp
+        · exact absurd ⟨hcp, hbp, Or.inl hwarp⟩ hnc
+      · exact ordered_by_phase hpart (l := Level.block) hi hj ht1 ht2 hblock hbp
+    · exact ordered_by_phase hpart (l := Level.cluster) hi hj ht1 ht2
+        (g.block_cluster hblock) hcp
+  · obtain ⟨hcluster, hcp⟩ := hgrid _ _ _ _ _ _ _ _ _ ht1 ht2 hblock hwr hacc
+    exact ordered_by_phase hpart (l := Level.cluster) hi hj ht1 ht2 hcluster hcp
+
 /-- Footprints that meet Condition 1, a trace that stays inside them, and
 complete participation: the trace is memory DRF. -/
 theorem phase_drf {g : Geometry} {c : Code} {F : Footprint} {trace : List Event}
     (hpart : ScopedParticipation g.threads g.scope c trace)
     (hconf : conforms g F trace) (hrace : race_free g F) (hgrid : grid_free g F) :
     MemDRF trace := by
-  -- a store and a conflicting access
-  have aux : ∀ (i j : Nat) (e f : Observation),
-      trace[i]? = some (Event.Memory e) → trace[j]? = some (Event.Memory f) →
-      e.access.av_owner ≠ f.access.av_owner → e.access.av_index = f.access.av_index →
-      e.access.av_mode = m_write → hb trace i j ∨ hb trace j i := by
-    intro i j e f hi hj howner hindex hwrite
-    obtain ⟨ht1, hwr, _⟩ := hconf i e hi
-    obtain ⟨ht2, _, hacc⟩ := hconf j f hj
-    have hwr' := hwr hwrite
-    rw [← hindex] at hacc
-    by_cases hblock : g.block e.access.av_owner = g.block f.access.av_owner
-    · have hnc := hrace _ _ _ _ _ _ _ _ _ ht1 ht2 howner hblock hwr' hacc
-      by_cases hcp : phase g Level.cluster e.access.av_owner (trace.take i) =
-          phase g Level.cluster f.access.av_owner (trace.take j)
-      · by_cases hbp : phase g Level.block e.access.av_owner (trace.take i) =
-            phase g Level.block f.access.av_owner (trace.take j)
-        · by_cases hwarp : g.warp e.access.av_owner = g.warp f.access.av_owner
-          · have hwp : phase g Level.warp e.access.av_owner (trace.take i) ≠
-                phase g Level.warp f.access.av_owner (trace.take j) :=
-              fun h => hnc ⟨hcp, hbp, Or.inr h⟩
-            exact ordered_by_phase hpart (l := Level.warp) hi hj ht1 ht2 hwarp hwp
-          · exact absurd ⟨hcp, hbp, Or.inl hwarp⟩ hnc
-        · exact ordered_by_phase hpart (l := Level.block) hi hj ht1 ht2 hblock hbp
-      · exact ordered_by_phase hpart (l := Level.cluster) hi hj ht1 ht2
-          (g.block_cluster hblock) hcp
-    · obtain ⟨hcluster, hcp⟩ := hgrid _ _ _ _ _ _ _ _ _ ht1 ht2 hblock hwr' hacc
-      exact ordered_by_phase hpart (l := Level.cluster) hi hj ht1 ht2 hcluster hcp
   intro i j e f hi hj hconflict
+  obtain ⟨ht1, hwr1, hacc1⟩ := hconf i e hi
+  obtain ⟨ht2, hwr2, hacc2⟩ := hconf j f hj
   cases hconflict with
-  | conflict_l howner hindex hwrite => exact aux i j e f hi hj howner hindex hwrite
+  | conflict_l howner hindex hwrite =>
+      exact plain_order hpart hrace hgrid hi hj ht1 ht2 howner hindex (hwr1 hwrite) hacc2
   | conflict_r howner hindex hwrite =>
-      exact (aux j i f e hj hi (fun h => howner h.symm) hindex.symm hwrite).symm
+      exact (plain_order hpart hrace hgrid hj hi ht2 ht1 (fun h => howner h.symm) hindex.symm
+        (hwr2 hwrite) hacc1).symm
 
 /-- The guarantee from footprints: a launch whose reference execution has
 complete participation and stays inside footprints that meet Condition 1

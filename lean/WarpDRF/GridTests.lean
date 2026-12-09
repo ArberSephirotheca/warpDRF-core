@@ -1,4 +1,4 @@
-import WarpDRF.Phases
+import WarpDRF.AsyncPhases
 import WarpDRF.AsyncTests
 
 /-
@@ -260,5 +260,59 @@ theorem rotate_async_late_wait_race :
       (fun r => drf_check r.1) = some false := by decide +kernel
   obtain ⟨⟨reference_trace, reference_last⟩, hrun, hr⟩ := option_map_some h
   exact ⟨reference_trace, reference_last, hrun, drf_check_refutes hr⟩
+
+/-! The same three kernels, judged by footprints. -/
+
+/-- `rotate_async_result` without a look at the happens-before of the
+reference trace: the reference follows the rule of copies for the
+footprints of `rotate`, which meet Condition 1. The copy of a thread is in
+flight in block phase 0 only, where its destination is the thread's to
+store to. -/
+theorem rotate_async_result_from_footprints : ∀ trace last,
+    async_completed ramp (grid.launch (rotate_async (Await 0) (SyncThreads 1))) trace last →
+    out_cells.map (load ramp last.memory) = [8, 9, 10, 7, 12, 13, 14, 11] := by
+  intro trace last hdone
+  have h : (arun 300 ramp (grid.launch (rotate_async (Await 0) (SyncThreads 1)))).map
+      (fun r =>
+        (scoped_complete grid.threads grid.scope (rotate_async (Await 0) (SyncThreads 1)) r.1,
+          async_conformsb grid rotate_wr rotate_rd r.1,
+          out_cells.map (load ramp r.2.base.memory))) =
+      some (true, true, [8, 9, 10, 7, 12, 13, 14, 11]) := by decide +kernel
+  obtain ⟨⟨reference_trace, reference_last⟩, hrun, hr⟩ := option_map_some h
+  simp only [Prod.mk.injEq] at hr
+  obtain ⟨_, _, hmem⟩ :=
+    async_footprint_agreement hrun (scoped_complete_sound hr.1)
+      (async_conformsb_sound (fun _ _ _ _ _ => rfl) (fun _ _ _ _ _ => rfl) hr.2.1)
+      rotate_race_free rotate_grid_free hdone
+  rw [← hr.2.2]
+  exact List.map_congr_left (fun a _ => (hmem a).symm)
+
+/-- The barrier before the wait, with the footprints of `rotate`: the copy
+is still in flight in block phase 1, where its destination is not declared. -/
+theorem rotate_async_late_wait_undeclared :
+    (arun 300 ramp (grid.launch (rotate_async Skip (SyncThreads 1)))).map
+      (fun r => async_conformsb grid rotate_wr rotate_rd r.1) = some false := by
+  decide +kernel
+
+/-- The footprints of `rotate` with the destination and the source of the
+copy declared in both block phases. -/
+def rotate_wide_wr (_ bp _ t a : Nat) : Bool :=
+  a == 100 + (t / 4 * 4 + t % 4) || (bp == 1 && a == 50 + t)
+
+def rotate_wide_rd (_ bp _ t a : Nat) : Bool :=
+  a == t || (bp == 1 && a == 100 + (t / 4 * 4 + (t % 4 + 1) % 4))
+
+/-- With the copy declared for its whole flight the late wait follows the
+rule, and the footprints no longer meet Condition 1: in block phase 1
+thread 2 may store to `s[2]`, which thread 1 loads. -/
+theorem rotate_async_late_wait_declared :
+    (arun 300 ramp (grid.launch (rotate_async Skip (SyncThreads 1)))).map
+      (fun r => async_conformsb grid rotate_wide_wr rotate_wide_rd r.1) = some true ∧
+    ¬ race_free grid (Footprint.of rotate_wide_wr rotate_wide_rd) := by
+  refine ⟨by decide +kernel, ?_⟩
+  intro h
+  exact h 2 0 1 0 1 0 1 0 102 (by decide) (by decide) (by decide) (by decide)
+    (by show rotate_wide_wr 0 1 0 2 102 = true; decide)
+    (Or.inr (by show rotate_wide_rd 0 1 0 1 102 = true; decide)) ⟨rfl, rfl, Or.inr rfl⟩
 
 end WarpDRF.Tests

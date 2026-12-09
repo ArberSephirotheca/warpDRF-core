@@ -59,3 +59,5 @@ elab "#audit_axioms" : command => do
 #print axioms WarpDRF.grid_async_agreement
 #print axioms WarpDRF.phase_drf
 #print axioms WarpDRF.footprint_agreement
+#print axioms WarpDRF.async_phase_drf
+#print axioms WarpDRF.async_footprint_agreement
