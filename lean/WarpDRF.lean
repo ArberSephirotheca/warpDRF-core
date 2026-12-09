@@ -26,7 +26,10 @@ proves the same for a trace with copies, where a copy is declared in the
 footprints of its thread from its issue to its wait and the thread keeps
 away from it in between. `GridTests` holds the example kernels.
 
-`./check.sh` builds the library and audits its axioms.
+`Statements.lean`, next to this file, restates the headline theorems in full
+and proves each by the theorem it names. `./check.sh` builds the library,
+audits its axioms, compiles `Statements.lean` and runs `checks.py`; CI runs
+the same command.
 -/
 import WarpDRF.Base
 import WarpDRF.Store

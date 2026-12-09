@@ -1,0 +1,26 @@
+# Declarations of ../src/Warp that have no Lean declaration of the same name
+# in the file of the same name. Read by checks.py.
+#
+#   File.name moved LeanFile      the declaration is in WarpDRF/LeanFile.lean
+#   File.name none  reason ...    there is no Lean declaration, and why
+
+# Decidable equality is derived in Lean (`deriving DecidableEq`).
+Agree.action_eq_dec      none derived instance
+Model.site_eq_dec        none derived instance
+Model.instance_eq_dec    none derived instance
+
+# The computable checks of the examples have a file of their own in Lean.
+Tests.is_write           moved Check
+Tests.conflictb          moved Check
+Tests.conflictb_complete moved Check
+Tests.conflict_free      moved Check
+Tests.memory_event_in    moved Check
+Tests.conflict_free_drf  moved Check
+
+# Tactics of the Rocq proof scripts. The Lean examples state a decidable fact
+# about the reference run, prove it by evaluation, and conclude with a lemma
+# of Check.
+Spec.hb_link             none tactic
+Tests.hb_link            none tactic
+Tests.groups_by_reference none tactic
+Tests.finished_codes     none tactic
