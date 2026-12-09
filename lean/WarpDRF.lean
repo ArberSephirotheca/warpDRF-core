@@ -7,3 +7,5 @@ import WarpDRF.Commute
 import WarpDRF.Agree
 import WarpDRF.Delayed
 import WarpDRF.Blocks
+import WarpDRF.Check
+import WarpDRF.Spec
