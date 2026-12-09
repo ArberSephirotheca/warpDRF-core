@@ -328,6 +328,7 @@ def finished (st : State) : Prop := ∀ c ∈ st.threads, c = Skip ∨ c = Retur
 inductive Action where
   | Thread (tid : Nat)
   | Release (i : Instance)
+  deriving DecidableEq, Repr
 
 inductive Event where
   | Memory (access : Observation)
