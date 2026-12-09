@@ -283,9 +283,12 @@ def adinitial (programs : List Code) : ADState := ⟨dinitial programs, fun _ =>
 
 /-- An await hands the pending writes of the completed copies to the
 thread. -/
+def adopt_one (tid : Nat) (actors : List Nat) (w : PendingWrite) : PendingWrite :=
+  if actors.contains w.owner then { w with owner := tid } else w
+
 def adopt (tid : Nat) (actors : List Nat) (pending : List PendingWrite) :
     List PendingWrite :=
-  pending.map (fun w => if actors.contains w.owner then { w with owner := tid } else w)
+  pending.map (adopt_one tid actors)
 
 def adadvance (input : Nat → Nat) (a : AAction) (st : ADState) :
     Option (Option Event × ADState) :=

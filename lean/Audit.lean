@@ -49,3 +49,5 @@ elab "#audit_axioms" : command => do
 #print axioms WarpDRF.reference_groups_unique
 #print axioms WarpDRF.reference_structured_partial
 #print axioms WarpDRF.target_memory_drf
+#print axioms WarpDRF.async_immediate_agreement
+#print axioms WarpDRF.async_agreement
