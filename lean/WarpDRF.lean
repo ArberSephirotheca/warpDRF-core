@@ -44,6 +44,16 @@ same, so the guarantee holds for the device with the barrier of PTX;
 it does not. `PlaceSteps` holds the lemmas that relabelling commutes with
 the steps of a thread, and `LevelsTests` the example kernels of `Levels`.
 
+`Early` adds one step to the device: a pending write becomes visible to
+every thread, if no older pending write is to its cell. Without the step the
+device is the one with delayed visibility, with the step after every write
+it is the one with immediate visibility, and the guarantees hold for every
+execution in between: for one warp, with asynchronous copies, with levels
+and with the barrier of PTX. `Explore` lists every execution of a kernel
+whose executions have a bounded number of steps, for statements about a
+kernel with a race; `EarlyTests` uses it for a result that occurs with the
+step and with neither of the two visibilities.
+
 `Statements.lean`, next to this file, restates the headline theorems in full
 and proves each by the theorem it names. `./check.sh` builds the library,
 audits its axioms, compiles `Statements.lean` and runs `checks.py`; CI runs
@@ -75,3 +85,6 @@ import WarpDRF.Levels
 import WarpDRF.LevelsTests
 import WarpDRF.Barriers
 import WarpDRF.BarriersTests
+import WarpDRF.Early
+import WarpDRF.Explore
+import WarpDRF.EarlyTests

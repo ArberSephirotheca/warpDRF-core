@@ -732,4 +732,132 @@ theorem ptx_guarantee {g : Geometry} {L : Layout} {c : Code} {fuel : Nat}
         same_observations input reference_trace reference_last.base trace last :=
   WarpDRF.ptx_guarantee
 
+/-! ## Early visibility (`Early`) -/
+
+/-- The step: the `k`-th pending write, counted from the newest, moves to
+the memory every thread reads, if no older pending write is to its cell. -/
+example (k : Nat) (d : DState) :
+    early k d =
+      match d.pending[k]? with
+      | some w =>
+          if (d.pending.drop (k + 1)).all (fun w' => w'.location != w.location) then
+            some ⟨d.dcodes, Mem.add w.location w.contents d.committed, d.pending.eraseIdx k⟩
+          else none
+      | none => none :=
+  rfl
+
+/-- One warp: the steps of `Delayed`, and the step above. -/
+example (input : Nat → Nat) (a : Action) (d : DState) :
+    eadvance input (EAction.Step a) d = dadvance input a d := rfl
+
+example (input : Nat → Nat) (k : Nat) (d : DState) :
+    eadvance input (EAction.Publish k) d = (early k d).map (fun d' => (none, d')) := rfl
+
+example (input : Nat → Nat) (programs : List Code) (trace : List Event) (last : State) :
+    early_completed input programs trace last =
+      ∃ d, eexecution input (dinitial programs) trace d ∧
+        last = ⟨logical d, d.dcodes⟩ ∧ finished last := rfl
+
+/-- The devices with copies: the steps of the device, and the step above. -/
+example {A : Type} (adv : A → ADState → Option (Option Event × ADState)) (a : A)
+    (st : ADState) : with_early adv (Early.Step a) st = adv a st := rfl
+
+example {A : Type} (adv : A → ADState → Option (Option Event × ADState)) (k : Nat)
+    (st : ADState) :
+    with_early adv (Early.Publish k) st =
+      (early k st.d).map (fun d' => (none, ⟨d', st.flights⟩)) := rfl
+
+example (input : Nat → Nat) (programs : List Code) (trace : List Event) (last : State) :
+    async_early_completed input programs trace last =
+      ∃ st, early_execution (adadvance input) (adinitial programs) trace st ∧
+        last = ⟨logical st.d, st.d.dcodes⟩ ∧ finished last ∧
+        ∀ tid, tid < st.d.dcodes.length → st.flights tid = [] := rfl
+
+example (g : Geometry) (L : Layout) (input : Nat → Nat) (c : Code) (trace : List Event)
+    (last : State) :
+    early_device_completed g L input c trace last =
+      ∃ st, early_execution (ndadvance g L input) (ndinitial g c) trace st ∧
+        last = ⟨logical st.d, st.d.dcodes⟩ ∧ finished last ∧
+        ∀ tid, tid < st.d.dcodes.length → st.flights tid = [] := rfl
+
+example (g : Geometry) (L : Layout) (input : Nat → Nat) (c : Code) (trace : List Event)
+    (last : State) :
+    ptx_early_completed g L input c trace last =
+      ∃ st, early_execution (pdadvance g L input) (ndinitial g c) trace st ∧
+        last = ⟨logical st.d, st.d.dcodes⟩ ∧ finished last ∧
+        ∀ tid, tid < st.d.dcodes.length → st.flights tid = [] := rfl
+
+/-- One warp: under the conditions, every completed execution in which
+pending writes become visible at any moment makes the observations of the
+reference. -/
+theorem early_agreement (c : ParticipationConfig) : Guarantee c early_completed :=
+  WarpDRF.early_agreement c
+
+/-- The executions with delayed visibility and those with immediate
+visibility are among them. -/
+theorem delayed_completed_early {input : Nat → Nat} {programs : List Code}
+    {trace : List Event} {last : State} :
+    delayed_completed input programs trace last → early_completed input programs trace last :=
+  WarpDRF.delayed_completed_early
+
+theorem sso_completed_early {input : Nat → Nat} {programs : List Code}
+    {trace : List Event} {last : State} :
+    sso_completed input programs trace last → early_completed input programs trace last :=
+  WarpDRF.sso_completed_early
+
+/-- Asynchronous copies. -/
+theorem async_early_agreement {programs : List Code} {fuel : Nat} {input : Nat → Nat}
+    {reference_trace : List Event} {reference_last : AState} :
+    arun fuel input programs = some (reference_trace, reference_last) →
+      MemDRF reference_trace →
+      ∀ {trace : List Event} {last : State},
+        async_early_completed input programs trace last →
+        same_observations input reference_trace reference_last.base trace last :=
+  WarpDRF.async_early_agreement
+
+theorem async_completed_early {input : Nat → Nat} {programs : List Code}
+    {trace : List Event} {last : State} :
+    async_completed input programs trace last →
+      async_early_completed input programs trace last :=
+  WarpDRF.async_completed_early
+
+/-- Levels. -/
+theorem native_early_guarantee {g : Geometry} {L : Layout} {input : Nat → Nat} {c : Code}
+    {reference_trace : List Event} {reference_last : AState} :
+    native_completed g L input c reference_trace reference_last →
+      MemDRF reference_trace →
+      ∀ {trace : List Event} {last : State},
+        early_device_completed g L input c trace last →
+        same_observations input reference_trace reference_last.base trace last :=
+  WarpDRF.native_early_guarantee
+
+theorem device_completed_early {g : Geometry} {L : Layout} {input : Nat → Nat} {c : Code}
+    {trace : List Event} {last : State} :
+    device_completed g L input c trace last →
+      early_device_completed g L input c trace last :=
+  WarpDRF.device_completed_early
+
+/-- The barrier of PTX. -/
+theorem ptx_early_strict {g : Geometry} {L : Layout} {c : Code} {fuel : Nat}
+    {input : Nat → Nat} {reference_trace : List Event} {reference_last : AState} :
+    arun fuel input (g.launch c) = some (reference_trace, reference_last) →
+      MemDRF reference_trace → barriers_whole g reference_trace →
+      ∀ {trace : List Event} {last : ADState},
+        early_execution (pdadvance g L input) (ndinitial g c) trace last →
+        early_execution (ndadvance g L input) (ndinitial g c) trace last :=
+  WarpDRF.ptx_early_strict
+
+theorem ptx_completed_early {g : Geometry} {L : Layout} {input : Nat → Nat} {c : Code}
+    {trace : List Event} {last : State} :
+    ptx_completed g L input c trace last → ptx_early_completed g L input c trace last :=
+  WarpDRF.ptx_completed_early
+
+theorem ptx_early_guarantee {g : Geometry} {L : Layout} {c : Code} {fuel : Nat}
+    {input : Nat → Nat} {reference_trace : List Event} {reference_last : AState} :
+    arun fuel input (g.launch c) = some (reference_trace, reference_last) →
+      MemDRF reference_trace → barriers_whole g reference_trace →
+      ∀ {trace : List Event} {last : State}, ptx_early_completed g L input c trace last →
+        same_observations input reference_trace reference_last.base trace last :=
+  WarpDRF.ptx_early_guarantee
+
 end WarpDRF.Statements

@@ -74,3 +74,13 @@ elab "#audit_axioms" : command => do
 #print axioms WarpDRF.ptx_strict
 #print axioms WarpDRF.ptx_device_strict
 #print axioms WarpDRF.ptx_guarantee
+#print axioms WarpDRF.early_agreement
+#print axioms WarpDRF.delayed_completed_early
+#print axioms WarpDRF.sso_completed_early
+#print axioms WarpDRF.async_early_agreement
+#print axioms WarpDRF.async_completed_early
+#print axioms WarpDRF.native_early_guarantee
+#print axioms WarpDRF.device_completed_early
+#print axioms WarpDRF.ptx_early_strict
+#print axioms WarpDRF.ptx_completed_early
+#print axioms WarpDRF.ptx_early_guarantee
