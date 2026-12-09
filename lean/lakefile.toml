@@ -1,0 +1,5 @@
+name = "WarpDRF"
+defaultTargets = ["WarpDRF"]
+
+[[lean_lib]]
+name = "WarpDRF"
