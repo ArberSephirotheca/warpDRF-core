@@ -126,13 +126,15 @@ theorem hb_stepb_sound {trace : List Event} {i j : Nat} (h : hb_stepb trace i j 
           exact ⟨hlt, e, f, t, he, hf, involvesb_sound het, involvesb_sound hft⟩
 
 /-- The events below `n` that happen after event `i`, found left to right:
-event `n` is one of them when `i`, or an event already found, steps to it. -/
+event `n` is one of them when `i`, or an event already found, steps to it.
+The events found so far are computed once per step, so the search is
+quadratic in the length of the trace. -/
 def hb_from (trace : List Event) (i : Nat) : Nat → List Nat
   | 0 => []
   | n + 1 =>
-      if hb_stepb trace i n || (hb_from trace i n).any (fun k => hb_stepb trace k n) then
-        n :: hb_from trace i n
-      else hb_from trace i n
+      let found := hb_from trace i n
+      if hb_stepb trace i n || found.any (fun k => hb_stepb trace k n) then n :: found
+      else found
 
 theorem hb_from_sound {trace : List Event} {i : Nat} : ∀ (n : Nat) {k : Nat},
     k ∈ hb_from trace i n → hb trace i k := by

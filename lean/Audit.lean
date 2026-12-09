@@ -51,3 +51,9 @@ elab "#audit_axioms" : command => do
 #print axioms WarpDRF.target_memory_drf
 #print axioms WarpDRF.async_immediate_agreement
 #print axioms WarpDRF.async_agreement
+#print axioms WarpDRF.scoped_groups_class
+#print axioms WarpDRF.launch_drf_within
+#print axioms WarpDRF.grid_drf_within_block
+#print axioms WarpDRF.grid_agreement
+#print axioms WarpDRF.grid_delayed_agreement
+#print axioms WarpDRF.grid_async_agreement

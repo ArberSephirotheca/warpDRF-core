@@ -11,6 +11,17 @@ to the model, `AsyncCommute` proves that their reference agrees under any
 schedule, `AsyncAgree` that the target with delayed visibility agrees with
 it, and `AsyncTests` holds the example kernels.
 
+`Scopes` and `Grid` have no Rocq counterpart either. The model has one
+program per thread, and a group is whoever arrives at an instance, so a
+launch on several warps, blocks and clusters is the same model with other
+programs: `Scopes` gives each thread the kernel with every collective
+labelled for the thread's class, and proves that a group stays in its class
+and that classes no collective joins are never ordered. `Grid` is the
+instance for a grid of blocks with warp primitives, block barriers, cluster
+barriers and one copy of a shared array per block; the guarantees of
+`Agree`, `Delayed` and `AsyncAgree` apply to it as they are. `GridTests`
+holds its example kernels.
+
 `./check.sh` builds the library and audits its axioms.
 -/
 import WarpDRF.Base
@@ -29,3 +40,6 @@ import WarpDRF.Async
 import WarpDRF.AsyncCommute
 import WarpDRF.AsyncAgree
 import WarpDRF.AsyncTests
+import WarpDRF.Scopes
+import WarpDRF.Grid
+import WarpDRF.GridTests
