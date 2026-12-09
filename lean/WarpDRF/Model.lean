@@ -512,6 +512,11 @@ theorem select_ext {p q : Code → Bool} {codes codes' : List Code}
 theorem select_nodup (p : Code → Bool) (codes : List Code) : (select p codes).Nodup :=
   List.Nodup.sublist List.filter_sublist List.nodup_range
 
+theorem nth_error_Some_lt {α : Type} {l : List α} {i : Nat} {x : α}
+    (h : l[i]? = some x) : i < l.length := by
+  obtain ⟨h, _⟩ := List.getElem?_eq_some_iff.mp h
+  exact h
+
 theorem select_bound {p : Code → Bool} {codes : List Code} {tid : Nat}
     (hin : tid ∈ select p codes) : tid < codes.length := by
   simp only [select, List.mem_filter, List.mem_range] at hin
