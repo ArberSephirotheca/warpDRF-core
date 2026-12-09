@@ -26,6 +26,19 @@ proves the same for a trace with copies, where a copy is declared in the
 footprints of its thread from its issue to its wait and the thread keeps
 away from it in between. `GridTests` holds the example kernels.
 
+`Levels` is the model in which the levels are in the rules and not in the
+labels: every thread runs the kernel as written, a warp primitive waits for
+the threads of its warp that may reach it, a barrier of a block or a
+cluster waits for the whole block or cluster, and a thread uses global
+memory and the shared memory of its own block. It has a reference with
+immediate visibility and a device with delayed visibility and asynchronous
+copies. Its executions are those of the embedding of `Grid` in which every
+such barrier has its whole class and every access is private, so the
+guarantees carry over, and a kernel that the embedding lets through with a
+part of a block at a barrier does not complete. `PlaceSteps` holds the
+lemmas that relabelling commutes with the steps of a thread, and
+`LevelsTests` the example kernels.
+
 `Statements.lean`, next to this file, restates the headline theorems in full
 and proves each by the theorem it names. `./check.sh` builds the library,
 audits its axioms, compiles `Statements.lean` and runs `checks.py`; CI runs
@@ -52,3 +65,6 @@ import WarpDRF.Grid
 import WarpDRF.Phases
 import WarpDRF.AsyncPhases
 import WarpDRF.GridTests
+import WarpDRF.PlaceSteps
+import WarpDRF.Levels
+import WarpDRF.LevelsTests

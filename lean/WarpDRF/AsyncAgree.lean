@@ -852,12 +852,17 @@ theorem async_immediate_agreement {programs : List Code} {fuel : Nat} {input : N
   exact ⟨fun i => reorders_groups_at horder i, fun tid => reorders_read_history horder tid,
     fun a => hequiv.1.2 a⟩
 
-/-- The guarantee for asynchronous copies, on the target with delayed
-visibility. -/
-theorem async_agreement : AsyncGuarantee := by
-  intro programs fuel input reference_trace reference_last hrun hdrf trace last hcomp
+/-- On the target with delayed visibility, the trace of a completed run is
+a reordering of the trace of any completed execution of the reference that
+has no race, and the final memories agree. -/
+theorem async_reorders_from {programs : List Code} {input : Nat → Nat}
+    {reference_trace : List Event} {reference_last : AState}
+    (href : aexecution input (ainitial programs) reference_trace reference_last)
+    (hrefdone : afinished reference_last) (hdrf : MemDRF reference_trace)
+    {trace : List Event} {last : State} (hcomp : async_completed input programs trace last) :
+    reorders reference_trace trace ∧
+      ∀ a, load input reference_last.base.memory a = load input last.memory a := by
   obtain ⟨st, hdexec, rfl, hdone, hnof⟩ := hcomp
-  obtain ⟨_, href, hrefdone⟩ := arun_sound hrun
   have hrel0 : arelated input programs.length [] (adinitial programs) (ainitial programs) :=
     ⟨rfl, rfl, rfl, fun a => rfl, fun w hw => by simp [adinitial, dinitial] at hw,
       List.Pairwise.nil, fun w hw => by simp [adinitial, dinitial] at hw⟩
@@ -876,9 +881,27 @@ theorem async_agreement : AsyncGuarantee := by
       rw [hcodes]
       exact hlt
   obtain ⟨hequiv, horder⟩ := acompleted_agreement (awf_initial programs) hsso hfin href hrefdone hdrf
-  refine ⟨fun i => reorders_groups_at horder i, fun tid => reorders_read_history horder tid,
-    ?_⟩
+  refine ⟨horder, ?_⟩
   intro a
   exact (hequiv.1.2 a).trans (hmem a).symm
+
+/-- So every completed run of the target has the observations of that
+execution. -/
+theorem async_agreement_from {programs : List Code} {input : Nat → Nat}
+    {reference_trace : List Event} {reference_last : AState}
+    (href : aexecution input (ainitial programs) reference_trace reference_last)
+    (hrefdone : afinished reference_last) (hdrf : MemDRF reference_trace)
+    {trace : List Event} {last : State} (hcomp : async_completed input programs trace last) :
+    same_observations input reference_trace reference_last.base trace last := by
+  obtain ⟨horder, hmem⟩ := async_reorders_from href hrefdone hdrf hcomp
+  exact ⟨fun i => reorders_groups_at horder i, fun tid => reorders_read_history horder tid,
+    hmem⟩
+
+/-- The guarantee for asynchronous copies, on the target with delayed
+visibility. -/
+theorem async_agreement : AsyncGuarantee := by
+  intro programs fuel input reference_trace reference_last hrun hdrf trace last hcomp
+  obtain ⟨_, href, hrefdone⟩ := arun_sound hrun
+  exact async_agreement_from href hrefdone hdrf hcomp
 
 end WarpDRF

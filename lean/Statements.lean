@@ -8,8 +8,8 @@ and by nothing else, so this file stops compiling when a theorem of the
 library gains a hypothesis or loses a conclusion. The first section does the
 same for the definitions the statements are read with: what is observed,
 what a race is, when an execution has completed, and what a checker has to
-establish. The model itself (`step`, `advance`, `execution` and their
-variants) is not restated here.
+establish. The model of one warp (`step`, `advance`, `execution` and their
+variants) is not restated here; the rules that `Levels` adds to it are.
 
 `check.sh` compiles this file, and fails if a theorem that `Audit.lean`
 lists is not restated here.
@@ -389,5 +389,219 @@ theorem async_footprint_agreement {g : Geometry} {c : Code} {F : Footprint} {fue
       ∀ {trace : List Event} {last : State}, async_completed input (g.launch c) trace last →
         same_observations input reference_trace reference_last.base trace last :=
   WarpDRF.async_footprint_agreement
+
+/-! ## The model with levels -/
+
+/-- The threads of class `k` of the collective labelled `n` whose code
+satisfies `p`. -/
+example {scope : Nat → Nat → Nat} {n k : Nat} {p : Code → Bool} {codes : List Code}
+    {tid : Nat} :
+    tid ∈ pick scope n k p codes ↔ scope n tid = k ∧ ∃ c, codes[tid]? = some c ∧ p c = true :=
+  pick_spec
+
+/-- The rule of each level: who has arrived, and who the collective still
+waits for. A warp primitive waits for the threads of the warp that may
+reach it; a barrier of a block or a cluster for every thread of the class. -/
+example (g : Geometry) (i : Instance) (k : Nat) (codes : List Code) :
+    g.present i k codes = pick g.scope i.1.n k (waits_at i) codes := rfl
+
+example (g : Geometry) (i : Instance) (k : Nat) (codes : List Code) :
+    g.missing i k codes =
+      match level_of i.1.n with
+      | Level.warp => pick g.scope i.1.n k (fun c => may_reach i c && !waits_at i c) codes
+      | _ => pick g.scope i.1.n k (fun c => !waits_at i c) codes :=
+  rfl
+
+example (g : Geometry) (i : Instance) (k : Nat) (codes : List Code) :
+    g.fire i k codes =
+      match g.present i k codes, g.missing i k codes with
+      | t :: group, [] => some (t :: group, release_class g.scope i k codes)
+      | _, _ => none :=
+  rfl
+
+/-- The release: each waiting thread of the class resumes with its result,
+computed from the values the class supplied. -/
+example (scope : Nat → Nat → Nat) (i : Instance) (k : Nat) (codes : List Code) :
+    release_class scope i k codes =
+      codes.mapIdx (fun tid c =>
+        if scope i.1.n tid = k then release_one i (class_values scope i k codes) tid c
+        else c) :=
+  rfl
+
+/-- The cells a thread of block `b` may use, and the guard on an access:
+the agent of a copy stands for the thread that issued it. -/
+example (L : Layout) (b a : Nat) :
+    L.admits b a =
+      (decide (a < L.base) ||
+        (decide (L.base + b * L.size ≤ a) && decide (a < L.base + (b + 1) * L.size))) :=
+  rfl
+
+example (g : Geometry) (L : Layout) (o : Observation) :
+    g.allows L (some (Event.Memory o)) =
+      L.admits (g.block (o.access.av_owner % g.threads)) o.access.av_index :=
+  rfl
+
+example {S : Type} {ok : Option Event → Bool} {r : Option (Option Event × S)}
+    {e : Option Event} {s : S} : guard ok r = some (e, s) ↔ r = some (e, s) ∧ ok e = true :=
+  guard_some
+
+/-- The name of a collective in a trace: its instance, with the class in
+the label. -/
+example (N : Nat) (i : Instance) (k : Nat) :
+    named N i k = (⟨scoped_label N i.1.n k, i.1.sync, i.1.full⟩, i.2) := rfl
+
+/-- The reference with levels: the steps of a thread and of a copy are
+those of `Async`, guarded; a collective fires by the rule of its level. -/
+example (g : Geometry) (L : Layout) (input : Nat → Nat) (tid : Nat) (st : AState) :
+    nadvance g L input (NAction.Thread tid) st =
+      guard (g.allows L) (aadvance input (AAction.Thread tid) st) := rfl
+
+example (g : Geometry) (L : Layout) (input : Nat → Nat) (tid dst : Nat) (land : Bool)
+    (st : AState) :
+    nadvance g L input (NAction.Copy tid dst land) st =
+      guard (g.allows L) (aadvance input (AAction.Copy tid dst land) st) := rfl
+
+example (g : Geometry) (L : Layout) (input : Nat → Nat) (i : Instance) (k : Nat)
+    (st : AState) :
+    nadvance g L input (NAction.Collective i k) st =
+      match g.fire i k st.base.threads with
+      | some (group, codes) =>
+          some (some (Event.Sync (named g.threads i k) group),
+            ⟨⟨st.base.memory, codes⟩, st.flights⟩)
+      | none => none :=
+  rfl
+
+/-- The device with levels: the same over the target of `Async`; a
+collective that orders memory publishes the pending stores of its group. -/
+example (g : Geometry) (L : Layout) (input : Nat → Nat) (tid : Nat) (st : ADState) :
+    ndadvance g L input (NAction.Thread tid) st =
+      guard (g.allows L) (adadvance input (AAction.Thread tid) st) := rfl
+
+example (g : Geometry) (L : Layout) (input : Nat → Nat) (tid dst : Nat) (land : Bool)
+    (st : ADState) :
+    ndadvance g L input (NAction.Copy tid dst land) st =
+      guard (g.allows L) (adadvance input (AAction.Copy tid dst land) st) := rfl
+
+example (g : Geometry) (L : Layout) (input : Nat → Nat) (i : Instance) (k : Nat)
+    (st : ADState) :
+    ndadvance g L input (NAction.Collective i k) st =
+      match g.fire i k st.d.dcodes with
+      | some (group, codes) =>
+          some (some (Event.Sync (named g.threads i k) group),
+            ⟨dfired i group codes st.d, st.flights⟩)
+      | none => none :=
+  rfl
+
+example (i : Instance) (group : List Nat) (codes : List Code) (d : DState) :
+    dfired i group codes d =
+      if site_sync i.1 then
+        ⟨codes, publish (d.pending.filter (in_group group)) d.committed,
+          d.pending.filter (fun w => !in_group group w)⟩
+      else ⟨codes, d.committed, d.pending⟩ :=
+  rfl
+
+/-- Every thread starts with the kernel as written. -/
+example (g : Geometry) (c : Code) : ninitial g c = ainitial (List.replicate g.threads c) := rfl
+
+example (g : Geometry) (c : Code) : ndinitial g c = adinitial (List.replicate g.threads c) :=
+  rfl
+
+/-- Completed executions. -/
+example (g : Geometry) (L : Layout) (input : Nat → Nat) (c : Code) (trace : List Event)
+    (last : AState) :
+    native_completed g L input c trace last =
+      (nexecution g L input (ninitial g c) trace last ∧ afinished last) := rfl
+
+example (g : Geometry) (L : Layout) (input : Nat → Nat) (c : Code) (trace : List Event)
+    (last : State) :
+    device_completed g L input c trace last =
+      ∃ st, ndexecution g L input (ndinitial g c) trace st ∧
+        last = ⟨logical st.d, st.d.dcodes⟩ ∧ finished last ∧
+        ∀ tid, tid < st.d.dcodes.length → st.flights tid = [] := rfl
+
+/-- The state of the embedding for a state with levels: thread `tid` has
+its code placed. -/
+example (g : Geometry) (st : AState) :
+    aplaced g st = ⟨⟨st.base.memory, placed g.threads g.scope st.base.threads⟩, st.flights⟩ :=
+  rfl
+
+example (g : Geometry) (st : ADState) :
+    adplaced g st =
+      ⟨⟨placed g.threads g.scope st.d.dcodes, st.d.committed, st.d.pending⟩, st.flights⟩ :=
+  rfl
+
+example (N : Nat) (scope : Nat → Nat → Nat) (codes : List Code) (tid : Nat) :
+    (placed N scope codes)[tid]? = (codes[tid]?).map (place N scope tid) :=
+  placed_nth N scope codes tid
+
+/-- What the levels add to a trace of the embedding. -/
+example (g : Geometry) (trace : List Event) :
+    barriers_whole g trace =
+      ∀ i k group, Event.Sync (named g.threads i k) group ∈ trace →
+        level_of i.1.n ≠ Level.warp →
+        ∀ t, t < g.threads → g.scope i.1.n t = k → t ∈ group := rfl
+
+example (g : Geometry) (L : Layout) (trace : List Event) :
+    private_trace g L trace = ∀ e ∈ trace, g.allows L (some e) = true := rfl
+
+theorem native_iff_embedding {g : Geometry} {L : Layout} {c : Code} {input : Nat → Nat}
+    {trace : List Event} {last : AState} :
+    (∃ nl, nexecution g L input (ninitial g c) trace nl ∧ last = aplaced g nl) ↔
+      (aexecution input (ainitial (g.launch c)) trace last ∧ barriers_whole g trace ∧
+        private_trace g L trace) :=
+  WarpDRF.native_iff_embedding
+
+theorem device_iff_embedding {g : Geometry} {L : Layout} {c : Code} {input : Nat → Nat}
+    {trace : List Event} {last : ADState} :
+    (∃ nl, ndexecution g L input (ndinitial g c) trace nl ∧ last = adplaced g nl) ↔
+      (adexecution input (adinitial (g.launch c)) trace last ∧ barriers_whole g trace ∧
+        private_trace g L trace) :=
+  WarpDRF.device_iff_embedding
+
+theorem native_guarantee {g : Geometry} {L : Layout} {input : Nat → Nat} {c : Code}
+    {reference_trace : List Event} {reference_last : AState} :
+    native_completed g L input c reference_trace reference_last → MemDRF reference_trace →
+      ∀ {trace : List Event} {last : State}, device_completed g L input c trace last →
+        same_observations input reference_trace reference_last.base trace last :=
+  WarpDRF.native_guarantee
+
+theorem native_immediate_agreement {g : Geometry} {L : Layout} {input : Nat → Nat} {c : Code}
+    {reference_trace : List Event} {reference_last : AState} :
+    native_completed g L input c reference_trace reference_last → MemDRF reference_trace →
+      ∀ {trace : List Event} {last : AState}, native_completed g L input c trace last →
+        same_observations input reference_trace reference_last.base trace last.base :=
+  WarpDRF.native_immediate_agreement
+
+theorem launch_native_agreement {g : Geometry} {L : Layout} {c : Code} {fuel : Nat}
+    {input : Nat → Nat} {reference_trace : List Event} {reference_last : AState} :
+    arun fuel input (g.launch c) = some (reference_trace, reference_last) →
+      MemDRF reference_trace →
+      ∀ {trace : List Event} {last : State}, device_completed g L input c trace last →
+        same_observations input reference_trace reference_last.base trace last :=
+  WarpDRF.launch_native_agreement
+
+theorem reference_native {g : Geometry} {L : Layout} {c : Code} {fuel : Nat}
+    {input : Nat → Nat} {reference_trace : List Event} {reference_last : AState} :
+    arun fuel input (g.launch c) = some (reference_trace, reference_last) →
+      barriers_whole g reference_trace → private_trace g L reference_trace →
+      ∃ nl, native_completed g L input c reference_trace nl ∧
+        reference_last = aplaced g nl :=
+  WarpDRF.reference_native
+
+theorem partial_barrier_stuck {g : Geometry} {L : Layout} {c : Code} {fuel : Nat}
+    {input : Nat → Nat} {reference_trace : List Event} {reference_last : AState} :
+    arun fuel input (g.launch c) = some (reference_trace, reference_last) →
+      MemDRF reference_trace → ¬ barriers_whole g reference_trace →
+      (∀ trace last, ¬ native_completed g L input c trace last) ∧
+        (∀ trace last, ¬ device_completed g L input c trace last) :=
+  WarpDRF.partial_barrier_stuck
+
+theorem foreign_access_stuck {g : Geometry} {L : Layout} {c : Code} {fuel : Nat}
+    {input : Nat → Nat} {reference_trace : List Event} {reference_last : AState} :
+    arun fuel input (g.launch c) = some (reference_trace, reference_last) →
+      MemDRF reference_trace → ¬ private_trace g L reference_trace →
+      (∀ trace last, ¬ native_completed g L input c trace last) ∧
+        (∀ trace last, ¬ device_completed g L input c trace last) :=
+  WarpDRF.foreign_access_stuck
 
 end WarpDRF.Statements

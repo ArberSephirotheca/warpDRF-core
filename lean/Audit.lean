@@ -61,3 +61,11 @@ elab "#audit_axioms" : command => do
 #print axioms WarpDRF.footprint_agreement
 #print axioms WarpDRF.async_phase_drf
 #print axioms WarpDRF.async_footprint_agreement
+#print axioms WarpDRF.native_iff_embedding
+#print axioms WarpDRF.device_iff_embedding
+#print axioms WarpDRF.native_guarantee
+#print axioms WarpDRF.native_immediate_agreement
+#print axioms WarpDRF.launch_native_agreement
+#print axioms WarpDRF.reference_native
+#print axioms WarpDRF.partial_barrier_stuck
+#print axioms WarpDRF.foreign_access_stuck
