@@ -40,6 +40,8 @@ def has_jump : Code → Bool
   | Iter _ _ _ => false
   | Skip => false
   | Return => false
+  | Issue _ _ => false
+  | Await => false
 
 /-- A `Return` anywhere in the code, which ends the thread. -/
 def can_return : Code → Bool
@@ -56,6 +58,8 @@ def can_return : Code → Bool
   | Break => false
   | Continue => false
   | Skip => false
+  | Issue _ _ => false
+  | Await => false
 
 /-- A thread must reach an instance when every path of its remaining code
 runs it: a conditional must reach it in both branches, and the code after a
@@ -86,6 +90,8 @@ def must_reach : Code → Site → List Nat → Bool
   | Continue, _, _ => false
   | Skip, _, _ => false
   | Return, _, _ => false
+  | Issue _ _, _, _ => false
+  | Await, _, _ => false
 
 /-- Threads known to run an instance that have not arrived at it. -/
 def absent (i : Instance) (codes : List Code) : List Nat :=

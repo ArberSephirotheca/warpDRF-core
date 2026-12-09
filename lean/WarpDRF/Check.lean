@@ -67,6 +67,11 @@ theorem memory_event_in {trace : List Event} {o : Observation}
           rcases h with h | h
           · cases h
           · exact ih h
+      | Link actors =>
+          simp only [memory_events, List.mem_cons] at h ⊢
+          rcases h with h | h
+          · cases h
+          · exact ih h
 
 theorem conflict_free_drf {trace : List Event} (hfree : conflict_free trace = true) :
     MemDRF trace := by
@@ -85,16 +90,19 @@ def involvesb (e : Event) (t : Nat) : Bool :=
   match e with
   | Event.Memory o => o.access.av_owner == t
   | Event.Sync i group => site_sync i.1 && group.contains t
+  | Event.Link actors => actors.contains t
 
 theorem involvesb_sound {e : Event} {t : Nat} (h : involvesb e t = true) : involves e t := by
   cases e with
   | Memory o => simpa [involvesb, involves] using h
   | Sync i group => simpa [involvesb, involves] using h
+  | Link actors => simpa [involvesb, involves] using h
 
 /-- The threads an event may belong to. -/
 def event_threads : Event → List Nat
   | Event.Memory o => [o.access.av_owner]
   | Event.Sync _ group => group
+  | Event.Link actors => actors
 
 def hb_stepb (trace : List Event) (i j : Nat) : Bool :=
   decide (i < j) &&

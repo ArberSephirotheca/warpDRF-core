@@ -264,31 +264,42 @@ theorem in_group_spec (group : List Nat) (w : PendingWrite) :
 def write_event (w : PendingWrite) : Event :=
   Event.Memory ⟨av_write w.owner w.location, w.contents⟩
 
-/-- The write was issued, and no later primitive that orders memory has
-included its owner. -/
+/-- The write was issued, and no later event other than a memory access has
+included its owner: no primitive that orders memory, and no link. -/
 def unpublished (trace : List Event) (w : PendingWrite) : Prop :=
   ∃ before after,
     trace = before ++ write_event w :: after ∧
-    ∀ i g, Event.Sync i g ∈ after → ¬ involves (Event.Sync i g) w.owner
+    ∀ e, e ∈ after → (∀ o, e ≠ Event.Memory o) → ¬ involves e w.owner
 
 theorem unpublished_append {trace tail : List Event} {w : PendingWrite}
     (h : unpublished trace w)
-    (htail : ∀ i g, Event.Sync i g ∈ tail → ¬ involves (Event.Sync i g) w.owner) :
+    (htail : ∀ e, e ∈ tail → (∀ o, e ≠ Event.Memory o) → ¬ involves e w.owner) :
     unpublished (trace ++ tail) w := by
   obtain ⟨before, after, rfl, hafter⟩ := h
   refine ⟨before, after ++ tail, by simp, ?_⟩
-  intro i g hin
+  intro e hin
   rcases List.mem_append.mp hin with hin | hin
-  · exact hafter i g hin
-  · exact htail i g hin
+  · exact hafter e hin
+  · exact htail e hin
+
+/-- A memory access, or a step with no event, publishes nothing. -/
+theorem unpublished_emit_memory {trace : List Event} {w : PendingWrite}
+    (o : Option Observation) (h : unpublished trace w) :
+    unpublished (trace ++ emit_event (o.map Event.Memory) []) w :=
+  unpublished_append h (fun e hin hnm => by
+    cases o with
+    | none => simp [emit_event] at hin
+    | some x =>
+        simp [emit_event] at hin
+        exact absurd hin (hnm x))
 
 /-- Happens-before cannot leave a thread that takes part in no primitive
 that orders memory. -/
 theorem hb_quiet {trace : List Event} {u p q : Nat}
     (hstart : ∀ e t, trace[p]? = some e → involves e t → t = u)
     (hhb : hb trace p q) :
-    (∀ (k : Nat) i g, p < k → k ≤ q → trace[k]? = some (Event.Sync i g) →
-      ¬ involves (Event.Sync i g) u) →
+    (∀ (k : Nat) e, p < k → k ≤ q → trace[k]? = some e → (∀ o, e ≠ Event.Memory o) →
+      ¬ involves e u) →
     ∀ e t, trace[q]? = some e → involves e t → t = u := by
   unfold hb at hhb
   induction hhb with
@@ -302,7 +313,12 @@ theorem hb_quiet {trace : List Event} {u p q : Nat}
       | Memory o =>
           exact (show o.access.av_owner = t from ht).symm.trans
             ((show o.access.av_owner = t0 from hft0).trans h0)
-      | Sync i g => exact absurd (h0 ▸ hft0) (hquiet _ i g hlt (Nat.le_refl _) hq)
+      | Sync i g =>
+          exact absurd (h0 ▸ hft0)
+            (hquiet _ _ hlt (Nat.le_refl _) hq (fun o h => nomatch h))
+      | Link actors =>
+          exact absurd (h0 ▸ hft0)
+            (hquiet _ _ hlt (Nat.le_refl _) hq (fun o h => nomatch h))
   | @tail y _ hhb hstep ih =>
       intro hquiet e t hq ht
       obtain ⟨hlt, e0, f, t0, he0, hf, ht0, hft0⟩ := hstep
@@ -310,13 +326,17 @@ theorem hb_quiet {trace : List Event} {u p q : Nat}
       cases hf
       have hpy : p < y := hb_lt hhb
       have h0 : t0 = u :=
-        ih (fun k i g hk1 hk2 => hquiet k i g hk1 (by omega)) _ _ he0 ht0
+        ih (fun k e hk1 hk2 => hquiet k e hk1 (by omega)) _ _ he0 ht0
       cases e with
       | Memory o =>
           exact (show o.access.av_owner = t from ht).symm.trans
             ((show o.access.av_owner = t0 from hft0).trans h0)
       | Sync i g =>
-          exact absurd (h0 ▸ hft0) (hquiet _ i g (by omega) (Nat.le_refl _) hq)
+          exact absurd (h0 ▸ hft0)
+            (hquiet _ _ (by omega) (Nat.le_refl _) hq (fun o h => nomatch h))
+      | Link actors =>
+          exact absurd (h0 ▸ hft0)
+            (hquiet _ _ (by omega) (Nat.le_refl _) hq (fun o h => nomatch h))
 
 /-- In a memory-DRF trace, an access right after the history cannot conflict
 with another thread's write that is still unpublished. -/
@@ -349,16 +369,16 @@ theorem unpublished_no_conflict {history rest : List Event} {w : PendingWrite}
       rw [hp] at he
       cases he
       exact (show w.owner = t from ht).symm
-    · intro k i g hk1 hk2 hk hinv
+    · intro k e hk1 hk2 hk hnm hinv
       have hkq : k ≠ before.length + (after.length + 1) := by
         intro h
         rw [h, hq] at hk
-        cases hk
+        exact hnm o (Option.some.inj hk).symm
       rw [← htr, List.getElem?_append_right (by omega)] at hk
       obtain ⟨j, hj⟩ : ∃ j, k - before.length = j + 1 :=
         ⟨k - before.length - 1, by omega⟩
       rw [hj, List.getElem?_cons_succ, List.getElem?_append_left (by omega)] at hk
-      exact hafter i g (List.mem_of_getElem? hk) hinv
+      exact hafter e (List.mem_of_getElem? hk) hnm hinv
   · have := hb_lt hhb
     omega
 
@@ -476,6 +496,8 @@ theorem step_access : ∀ (c : Code) {tid : Nat} {input : Nat → Nat} {ma mb : 
           obtain ⟨rfl, _, _⟩ := h2
           rfl
   | Return => intro tid input ma mb e ma' ca f mb' cb h1; simp [step] at h1
+  | Issue _ _ => intro tid input ma mb e ma' ca f mb' cb h1; simp [step] at h1
+  | Await => intro tid input ma mb e ma' ca f mb' cb h1; simp [step] at h1
 
 theorem execution_append {input : Nat → Nat} {s : State} {h1 : List Event} {m : State}
     (H1 : execution input s h1 m) :
@@ -593,24 +615,19 @@ theorem dstep_matches {input : Nat → Nat} {programs : List Code}
               · intro w hw
                 have hw' : w ∈ buffer o tid d.pending := hw
                 cases o with
-                | none =>
-                    exact unpublished_append (hsupp w hw')
-                      (fun i g hin => by simp [emit_event] at hin)
+                | none => exact unpublished_emit_memory none (hsupp w hw')
                 | some obs =>
                     obtain ⟨⟨ow, ix, md⟩, v⟩ := obs
                     cases md with
-                    | m_read =>
-                        exact unpublished_append (hsupp w hw')
-                          (fun i g hin => by simp [emit_event] at hin)
+                    | m_read => exact unpublished_emit_memory (some _) (hsupp w hw')
                     | m_write =>
                         have hw'' : w = ⟨tid, ix, v⟩ ∨ w ∈ d.pending := by
                           simpa [buffer] using hw'
                         rcases hw'' with rfl | hw''
                         · have hown : ow = tid := howner _ rfl
                           subst hown
-                          exact ⟨history, [], rfl, fun i g hin => by simp at hin⟩
-                        · exact unpublished_append (hsupp w hw'')
-                            (fun i g hin => by simp [emit_event] at hin)
+                          exact ⟨history, [], rfl, fun e hin => by simp at hin⟩
+                        · exact unpublished_emit_memory (some _) (hsupp w hw'')
               · intro w1 w2 hw1 hw2 hloc
                 have hw1' : w1 ∈ buffer o tid d.pending := hw1
                 have hw2' : w2 ∈ buffer o tid d.pending := hw2
@@ -663,9 +680,9 @@ theorem dstep_matches {input : Nat → Nat} {programs : List Code}
                     have hw' : w ∈ d.pending.filter (fun w => !in_group (t :: g) w) := hw
                     obtain ⟨hw'', hout⟩ := List.mem_filter.mp hw'
                     apply unpublished_append (hsupp w hw'')
-                    intro i' g' hin
+                    intro e hin _
                     simp only [emit_event, List.mem_singleton] at hin
-                    cases hin
+                    subst hin
                     rintro ⟨_, hin2⟩
                     rw [(in_group_spec _ _).mpr hin2] at hout
                     simp at hout
@@ -681,9 +698,9 @@ theorem dstep_matches {input : Nat → Nat} {programs : List Code}
                     rw [hcodes]
                   · intro w hw
                     apply unpublished_append (hsupp w hw)
-                    intro i' g' hin
+                    intro e hin _
                     simp only [emit_event, List.mem_singleton] at hin
-                    cases hin
+                    subst hin
                     rintro ⟨hs, _⟩
                     rw [hsync] at hs
                     cases hs

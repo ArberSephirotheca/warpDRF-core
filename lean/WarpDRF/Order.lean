@@ -16,6 +16,7 @@ def involves (e : Event) (t : Nat) : Prop :=
   match e with
   | Event.Memory o => o.access.av_owner = t
   | Event.Sync i group => site_sync i.1 = true ∧ t ∈ group
+  | Event.Link actors => t ∈ actors
 
 /-- The paper's happens-before is the transitive closure of each thread's
 program order, in which a collective that orders memory belongs to every
@@ -233,6 +234,7 @@ def memory_events : List Event → List Observation
   | [] => []
   | Event.Memory o :: rest => o :: memory_events rest
   | Event.Sync _ _ :: rest => memory_events rest
+  | Event.Link _ :: rest => memory_events rest
 
 def is_read (o : Observation) : Bool :=
   match o.access.av_mode with
@@ -247,6 +249,7 @@ def groups_at (i : Instance) : List Event → List (List Nat)
   | Event.Memory _ :: rest => groups_at i rest
   | Event.Sync i' group :: rest =>
       if instance_eqb i i' then group :: groups_at i rest else groups_at i rest
+  | Event.Link _ :: rest => groups_at i rest
 
 theorem memory_events_app (pre suf : List Event) :
     memory_events (pre ++ suf) = memory_events pre ++ memory_events suf := by
@@ -262,6 +265,7 @@ theorem groups_at_app (i : Instance) (pre suf : List Event) :
       cases e with
       | Memory o => simp [groups_at, ih]
       | Sync i' g => by_cases h : instance_eqb i i' = true <;> simp [groups_at, h, ih]
+      | Link actors => simp [groups_at, ih]
 
 theorem read_history_app (tid : Nat) (pre suf : List Event) :
     read_history tid (pre ++ suf) = read_history tid pre ++ read_history tid suf := by
@@ -275,9 +279,11 @@ theorem read_history_swap {pre : List Event} {e f : Event} {suf : List Event}
   obtain ⟨hind, _⟩ := h
   cases e with
   | Sync i g => cases f <;> rfl
+  | Link actors => cases f <;> rfl
   | Memory x =>
       cases f with
       | Sync i g => rfl
+      | Link actors => rfl
       | Memory y =>
           simp only [read_history, memory_events, List.filter_cons]
           by_cases hx : x.access.av_owner = tid
@@ -294,9 +300,11 @@ theorem groups_at_swap {pre : List Event} {e f : Event} {suf : List Event}
   obtain ⟨_, hsites⟩ := h
   cases e with
   | Memory x => cases f <;> rfl
+  | Link actors => cases f <;> rfl
   | Sync i1 g =>
       cases f with
       | Memory y => rfl
+      | Link actors => rfl
       | Sync i2 h2 =>
           simp only [groups_at]
           by_cases h1 : instance_eqb i i1 = true
