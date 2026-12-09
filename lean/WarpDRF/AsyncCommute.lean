@@ -115,6 +115,108 @@ theorem find_flight_append {d : Nat} {fs : List Flight} {fl : Flight} (gs : List
   unfold find_flight at h ⊢
   simp [List.find?_append, h]
 
+theorem find_flight_filter {d : Nat} {fs : List Flight} {fl : Flight} (q : Flight → Bool)
+    (hf : find_flight d fs = some fl) (hq : q fl = true) :
+    find_flight d (fs.filter q) = some fl := by
+  induction fs with
+  | nil => cases hf
+  | cons f fs ih =>
+      have hf' : List.find? (fun f => f.dst == d) (f :: fs) = some fl := hf
+      have ih' : List.find? (fun f => f.dst == d) fs = some fl →
+          List.find? (fun f => f.dst == d) (fs.filter q) = some fl := ih
+      show List.find? (fun f => f.dst == d) ((f :: fs).filter q) = some fl
+      rw [List.find?_cons] at hf'
+      by_cases hd : f.dst = d
+      · simp only [hd, beq_self_eq_true, Option.some.injEq] at hf'
+        subst hf'
+        rw [List.filter_cons_of_pos hq, List.find?_cons]
+        simp [hd]
+      · have hfd : (f.dst == d) = false := by simpa using hd
+        simp only [hfd] at hf'
+        by_cases hqf : q f = true
+        · rw [List.filter_cons_of_pos hqf, List.find?_cons]
+          simp only [hfd]
+          exact ih' hf'
+        · rw [List.filter_cons_of_neg hqf]
+          exact ih' hf'
+
+theorem find_flight_map_commit (d : Nat) (fs : List Flight) :
+    find_flight d (fs.map commit_flight) = (find_flight d fs).map commit_flight := by
+  induction fs with
+  | nil => rfl
+  | cons f fs ih =>
+      have ih' : List.find? (fun f => f.dst == d) (fs.map commit_flight) =
+          (List.find? (fun f => f.dst == d) fs).map commit_flight := ih
+      show List.find? (fun f => f.dst == d) (commit_flight f :: fs.map commit_flight) =
+        (List.find? (fun f => f.dst == d) (f :: fs)).map commit_flight
+      rw [List.find?_cons, List.find?_cons, ih']
+      have hdst : (commit_flight f).dst = f.dst := rfl
+      rw [hdst]
+      cases f.dst == d <;> rfl
+
+theorem set_phase_none {d : Nat} (p : Phase) {fs : List Flight}
+    (h : ∀ f, f ∈ fs → f.dst ≠ d) : set_phase d p fs = fs := by
+  induction fs with
+  | nil => rfl
+  | cons f fs ih =>
+      have hcons : set_phase d p (f :: fs) =
+          (if f.dst = d then { f with phase := p } else f) :: set_phase d p fs := rfl
+      rw [hcons, if_neg (h f (by simp)), ih (fun g hg => h g (List.mem_cons_of_mem _ hg))]
+
+/-- Updating a phase and keeping the copies that satisfy a condition on
+something else commute. -/
+theorem set_phase_filter (d : Nat) (p : Phase) (q : Flight → Bool) (fs : List Flight)
+    (hq : ∀ f : Flight, q { f with phase := p } = q f) :
+    (set_phase d p fs).filter q = set_phase d p (fs.filter q) := by
+  induction fs with
+  | nil => rfl
+  | cons f fs ih =>
+      have hcons : set_phase d p (f :: fs) =
+          (if f.dst = d then { f with phase := p } else f) :: set_phase d p fs := rfl
+      have hq' : q (if f.dst = d then { f with phase := p } else f) = q f := by
+        by_cases h : f.dst = d
+        · rw [if_pos h]; exact hq f
+        · rw [if_neg h]
+      rw [hcons]
+      by_cases hqf : q f = true
+      · rw [List.filter_cons_of_pos (by rw [hq']; exact hqf), List.filter_cons_of_pos hqf, ih]
+        rfl
+      · rw [List.filter_cons_of_neg (by rw [hq']; exact hqf), List.filter_cons_of_neg hqf, ih]
+
+theorem set_phase_map_commit (d : Nat) (p : Phase) (fs : List Flight) :
+    (set_phase d p fs).map commit_flight = set_phase d p (fs.map commit_flight) := by
+  induction fs with
+  | nil => rfl
+  | cons f fs ih =>
+      have hcons : set_phase d p (f :: fs) =
+          (if f.dst = d then { f with phase := p } else f) :: set_phase d p fs := rfl
+      have hcons' : set_phase d p (commit_flight f :: fs.map commit_flight) =
+          (if (commit_flight f).dst = d then { commit_flight f with phase := p }
+            else commit_flight f) :: set_phase d p (fs.map commit_flight) := rfl
+      rw [hcons, List.map_cons, List.map_cons, hcons', ih]
+      have hdst : (commit_flight f).dst = f.dst := rfl
+      rw [hdst]
+      by_cases h : f.dst = d
+      · rw [if_pos h, if_pos h]; rfl
+      · rw [if_neg h, if_neg h]
+
+/-- A thread has at most one copy in flight per destination. -/
+def one_per_dst (fs : List Flight) : Prop :=
+  ∀ f, f ∈ fs → ∀ g, g ∈ fs → f.dst = g.dst → f = g
+
+theorem set_phase_one_per_dst (d : Nat) (p : Phase) {fs : List Flight}
+    (hone : one_per_dst fs) : one_per_dst (set_phase d p fs) := by
+  intro f hf g hg hfg
+  obtain ⟨f0, hf0, rfl⟩ := List.mem_map.mp hf
+  obtain ⟨g0, hg0, rfl⟩ := List.mem_map.mp hg
+  have key : ∀ x : Flight, (if x.dst = d then { x with phase := p } else x).dst = x.dst := by
+    intro x
+    split <;> rfl
+  have hfg' : (if f0.dst = d then { f0 with phase := p } else f0).dst =
+      (if g0.dst = d then { g0 with phase := p } else g0).dst := hfg
+  rw [key, key] at hfg'
+  rw [hone f0 hf0 g0 hg0 hfg']
+
 /-! Steps of a copy. -/
 
 theorem copy_step_view {input : Nat → Nat} {m : Mem} {owner dst : Nat} {land : Bool}
@@ -187,6 +289,12 @@ theorem copy_move_enabled {input : Nat → Nat} {m : Mem} {owner dst : Nat} {lan
       Phase.fetched (load input m' fl.src), by simp [copy_move, hp]⟩
   · exact ⟨⟨av_write owner dst, v⟩, Phase.landed, by simp [copy_move, hp]⟩
 
+theorem copy_move_congr {input : Nat → Nat} {m : Mem} {owner dst : Nat} {land : Bool}
+    {fl fl' : Flight} (hp : fl'.phase = fl.phase) (hs : fl'.src = fl.src) :
+    copy_move input m owner dst land fl' = copy_move input m owner dst land fl := by
+  unfold copy_move
+  rw [hp, hs]
+
 theorem copy_move_unlanded {input : Nat → Nat} {m : Mem} {owner dst : Nat} {land : Bool}
     {fl : Flight} {o : Observation} {p : Phase}
     (h : copy_move input m owner dst land fl = some (o, p)) : fl.phase ≠ Phase.landed := by
@@ -217,7 +325,8 @@ theorem at_async_not_collective : ∀ (c : Code) {op : AsyncOp},
       simp only [at_async] at h
       simp only [at_collective, ih1 h]
   | Issue _ _ => intro op _; rfl
-  | Await => intro op _; rfl
+  | Commit => intro op _; rfl
+  | Await _ => intro op _; rfl
   | _ => intro op h; simp [at_async] at h
 
 theorem at_async_not_waiting (i : Instance) {c : Code} {op : AsyncOp}
@@ -235,7 +344,8 @@ theorem pass_async_reach : ∀ (c : Code) (s : Site) (v : List Nat),
       | nil => simp only [pass_async, reach]
       | cons j v' => simp only [pass_async, reach, ih1]
   | Issue _ _ => intro s v; simp only [pass_async, reach]
-  | Await => intro s v; simp only [pass_async, reach]
+  | Commit => intro s v; simp only [pass_async, reach]
+  | Await _ => intro s v; simp only [pass_async, reach]
   | _ => intro s v; rfl
 
 theorem async_step_cases {n tid : Nat} {op : AsyncOp} {fs : List Flight}
@@ -243,9 +353,12 @@ theorem async_step_cases {n tid : Nat} {op : AsyncOp} {fs : List Flight}
     (h : async_step n tid op fs = some (actors, fs')) :
     (∃ dst src d s, op = AsyncOp.issue dst src ∧ n_step tid dst = some d ∧
       n_step tid src = some s ∧ fs.any (fun f => f.dst == d) = false ∧
-      actors = [tid, agent n tid d] ∧ fs' = fs ++ [⟨d, s, Phase.issued⟩]) ∨
-    (op = AsyncOp.await ∧ fs.all (fun f => f.phase == Phase.landed) = true ∧
-      actors = tid :: fs.map (fun f => agent n tid f.dst) ∧ fs' = []) := by
+      actors = [tid, agent n tid d] ∧ fs' = fs ++ [⟨d, s, Phase.issued, none⟩]) ∨
+    (op = AsyncOp.commit ∧ actors = [tid] ∧ fs' = fs.map commit_flight) ∨
+    (∃ k, op = AsyncOp.await k ∧
+      (fs.filter (awaited k)).all (fun f => f.phase == Phase.landed) = true ∧
+      actors = tid :: (fs.filter (awaited k)).map (fun f => agent n tid f.dst) ∧
+      fs' = fs.filter (fun f => !awaited k f)) := by
   cases op with
   | issue dst src =>
       simp only [async_step] at h
@@ -262,11 +375,14 @@ theorem async_step_cases {n tid : Nat} {op : AsyncOp} {fs : List Flight}
                   Prod.mk.injEq] at h
                 exact Or.inl ⟨dst, src, d, s, rfl, hd, hs, by simpa using hany,
                   h.1.symm, h.2.symm⟩
-  | await =>
+  | commit =>
+      simp only [async_step, Option.some.injEq, Prod.mk.injEq] at h
+      exact Or.inr (Or.inl ⟨rfl, h.1.symm, h.2.symm⟩)
+  | await k =>
       simp only [async_step] at h
-      by_cases hall : fs.all (fun f => f.phase == Phase.landed) = true
+      by_cases hall : (fs.filter (awaited k)).all (fun f => f.phase == Phase.landed) = true
       · simp only [hall, if_true, Option.some.injEq, Prod.mk.injEq] at h
-        exact Or.inr ⟨rfl, hall, h.1.symm, h.2.symm⟩
+        exact Or.inr (Or.inr ⟨k, rfl, hall, h.1.symm, h.2.symm⟩)
       · simp [hall] at h
 
 /-- The actors of a link are the thread and agents of the thread. -/
@@ -275,11 +391,14 @@ theorem async_actors {n tid : Nat} {op : AsyncOp} {fs : List Flight}
     (h : async_step n tid op fs = some (actors, fs')) :
     ∀ x ∈ actors, x = tid ∨ ∃ d, x = agent n tid d := by
   intro x hx
-  rcases async_step_cases h with ⟨_, _, d, _, _, _, _, _, rfl, _⟩ | ⟨_, _, rfl, _⟩
+  rcases async_step_cases h with ⟨_, _, d, _, _, _, _, _, rfl, _⟩ | ⟨_, rfl, _⟩ |
+    ⟨k, _, _, rfl, _⟩
   · simp only [List.mem_cons, List.not_mem_nil, or_false] at hx
     rcases hx with rfl | rfl
     · exact Or.inl rfl
     · exact Or.inr ⟨d, rfl⟩
+  · simp only [List.mem_cons, List.not_mem_nil, or_false] at hx
+    exact Or.inl hx
   · simp only [List.mem_cons, List.mem_map] at hx
     rcases hx with rfl | ⟨f, _, rfl⟩
     · exact Or.inl rfl
@@ -301,42 +420,74 @@ theorem async_actors_other {n t u : Nat} {op : AsyncOp} {fs : List Flight}
       omega
     · exact htu (agent_inj hu ht heq).1.symm
 
-theorem find_flight_after_async {n t : Nat} {op : AsyncOp} {fs : List Flight}
+/-- A step of a thread at an asynchronous statement leaves each of its
+copies that can step able to make the same step. -/
+theorem copy_move_after_async {input : Nat → Nat} {m : Mem} {owner : Nat} {l : Bool}
+    {o : Observation} {p : Phase} {n t : Nat} {op : AsyncOp} {fs : List Flight}
     {actors : List Nat} {fs' : List Flight} {d : Nat} {fl : Flight}
     (h : async_step n t op fs = some (actors, fs'))
-    (hf : find_flight d fs = some fl) (hp : fl.phase ≠ Phase.landed) :
-    find_flight d fs' = some fl := by
-  rcases async_step_cases h with ⟨_, _, d0, s0, _, _, _, _, _, rfl⟩ | ⟨_, hall, _, _⟩
-  · exact find_flight_append _ hf
-  · have := List.all_eq_true.mp hall fl (find_flight_mem hf).1
-    exact absurd (by simpa using this) hp
+    (hf : find_flight d fs = some fl)
+    (hm : copy_move input m owner d l fl = some (o, p)) :
+    ∃ fl', find_flight d fs' = some fl' ∧ copy_move input m owner d l fl' = some (o, p) := by
+  rcases async_step_cases h with ⟨_, _, d0, s0, _, _, _, _, _, rfl⟩ | ⟨_, _, rfl⟩ |
+    ⟨k, _, hall, _, rfl⟩
+  · exact ⟨fl, find_flight_append _ hf, hm⟩
+  · refine ⟨commit_flight fl, ?_, ?_⟩
+    · rw [find_flight_map_commit, hf]
+      rfl
+    · exact (copy_move_congr (fl' := commit_flight fl) (fl := fl) rfl rfl).trans hm
+  · refine ⟨fl, find_flight_filter _ hf ?_, hm⟩
+    show (!awaited k fl) = true
+    cases haw : awaited k fl with
+    | false => rfl
+    | true =>
+        have hin : fl ∈ fs.filter (awaited k) :=
+          List.mem_filter.mpr ⟨(find_flight_mem hf).1, haw⟩
+        have := List.all_eq_true.mp hall fl hin
+        exact absurd (by simpa using this) (copy_move_unlanded hm)
 
-/-- An issue of a thread and a step of one of its copies in flight commute;
-an await is not enabled while the copy can step. -/
+/-- A step of a thread at an asynchronous statement and a step of one of its
+copies commute: an issue or a commit leaves the copy as it is, and an await
+is not enabled while a copy it waits for can step. -/
 theorem async_step_after_copy {n t : Nat} {op : AsyncOp} {fs : List Flight}
     {actors : List Nat} {fs' : List Flight} {d : Nat} {fl : Flight} (p : Phase)
+    (hone : one_per_dst fs)
     (h : async_step n t op fs = some (actors, fs'))
     (hf : find_flight d fs = some fl) (hp : fl.phase ≠ Phase.landed) :
     async_step n t op (set_phase d p fs) = some (actors, set_phase d p fs') := by
   rcases async_step_cases h with ⟨dst, src, d0, s0, rfl, hd, hs, hany, rfl, rfl⟩ |
-    ⟨_, hall, _, _⟩
+    ⟨rfl, rfl, rfl⟩ | ⟨k, rfl, hall, rfl, rfl⟩
   · have hne : d0 ≠ d := by
       intro heq
       subst heq
       rw [find_flight_any hf] at hany
       cases hany
-    rw [set_phase_append, set_phase_single_ne p (fl := ⟨d0, s0, Phase.issued⟩) hne]
+    rw [set_phase_append, set_phase_single_ne p (fl := ⟨d0, s0, Phase.issued, none⟩) hne]
     simp [async_step, hd, hs, any_dst_set_phase, hany]
-  · have := List.all_eq_true.mp hall fl (find_flight_mem hf).1
-    exact absurd (by simpa using this) hp
+  · simp only [async_step]
+    rw [set_phase_map_commit]
+  · have hA : (set_phase d p fs).filter (awaited k) = fs.filter (awaited k) := by
+      rw [set_phase_filter d p (awaited k) fs (fun _ => rfl)]
+      apply set_phase_none
+      intro f hfin hfd
+      have heq : f = fl := hone f (List.mem_filter.mp hfin).1 fl (find_flight_mem hf).1
+        (hfd.trans (find_flight_mem hf).2.symm)
+      rw [heq] at hfin
+      have := List.all_eq_true.mp hall fl hfin
+      exact hp (by simpa using this)
+    have hB := set_phase_filter d p (fun f => !awaited k f) fs (fun _ => rfl)
+    simp only [async_step]
+    rw [hA, hB, if_pos hall]
 
 theorem async_actors_fresh {n t : Nat} {op : AsyncOp} {fs : List Flight}
     {actors : List Nat} {fs' : List Flight} {d : Nat} {fl : Flight} (ht : t < n)
+    (hone : one_per_dst fs)
     (h : async_step n t op fs = some (actors, fs'))
     (hf : find_flight d fs = some fl) (hp : fl.phase ≠ Phase.landed) :
     agent n t d ∉ actors := by
   intro hin
-  rcases async_step_cases h with ⟨_, _, d0, s0, _, _, _, hany, rfl, _⟩ | ⟨_, hall, _, _⟩
+  rcases async_step_cases h with ⟨_, _, d0, s0, _, _, _, hany, rfl, _⟩ | ⟨_, rfl, _⟩ |
+    ⟨k, _, hall, rfl, _⟩
   · simp only [List.mem_cons, List.not_mem_nil, or_false] at hin
     rcases hin with heq | heq
     · have := agent_ge n t d
@@ -345,8 +496,52 @@ theorem async_actors_fresh {n t : Nat} {op : AsyncOp} {fs : List Flight}
       subst hd
       rw [find_flight_any hf] at hany
       cases hany
-  · have := List.all_eq_true.mp hall fl (find_flight_mem hf).1
-    exact absurd (by simpa using this) hp
+  · simp only [List.mem_cons, List.not_mem_nil, or_false] at hin
+    have := agent_ge n t d
+    omega
+  · simp only [List.mem_cons, List.mem_map] at hin
+    rcases hin with heq | ⟨f, hfin, heq⟩
+    · have := agent_ge n t d
+      omega
+    · have hd : f.dst = d := (agent_inj ht ht heq).2
+      have hfl : f = fl := hone f (List.mem_filter.mp hfin).1 fl (find_flight_mem hf).1
+        (hd.trans (find_flight_mem hf).2.symm)
+      rw [hfl] at hfin
+      have := List.all_eq_true.mp hall fl hfin
+      exact hp (by simpa using this)
+
+theorem async_step_one_per_dst {n tid : Nat} {op : AsyncOp} {fs : List Flight}
+    {actors : List Nat} {fs' : List Flight}
+    (h : async_step n tid op fs = some (actors, fs')) (hone : one_per_dst fs) :
+    one_per_dst fs' := by
+  rcases async_step_cases h with ⟨_, _, d0, s0, _, _, _, hany, _, rfl⟩ | ⟨_, _, rfl⟩ |
+    ⟨k, _, _, _, rfl⟩
+  · intro f hf g hg hfg
+    have hnot : ∀ x, x ∈ fs → x.dst ≠ d0 := by
+      intro x hx hxd
+      have hx' : fs.any (fun f => f.dst == d0) = true :=
+        List.any_eq_true.mpr ⟨x, hx, by simp [hxd]⟩
+      rw [hx'] at hany
+      cases hany
+    rcases List.mem_append.mp hf with hf1 | hf1 <;>
+      rcases List.mem_append.mp hg with hg1 | hg1
+    · exact hone f hf1 g hg1 hfg
+    · have hg2 : g = ⟨d0, s0, Phase.issued, none⟩ := by simpa using hg1
+      rw [hg2] at hfg
+      exact absurd hfg (hnot f hf1)
+    · have hf2 : f = ⟨d0, s0, Phase.issued, none⟩ := by simpa using hf1
+      rw [hf2] at hfg
+      exact absurd hfg.symm (hnot g hg1)
+    · have hf2 : f = ⟨d0, s0, Phase.issued, none⟩ := by simpa using hf1
+      have hg2 : g = ⟨d0, s0, Phase.issued, none⟩ := by simpa using hg1
+      rw [hf2, hg2]
+  · intro f hf g hg hfg
+    obtain ⟨f0, hf0, rfl⟩ := List.mem_map.mp hf
+    obtain ⟨g0, hg0, rfl⟩ := List.mem_map.mp hg
+    have hfg' : f0.dst = g0.dst := hfg
+    rw [hone f0 hf0 g0 hg0 hfg']
+  · intro f hf g hg hfg
+    exact hone f (List.mem_filter.mp hf).1 g (List.mem_filter.mp hg).1 hfg
 
 /-! The kinds of step, and their views. -/
 
@@ -625,6 +820,47 @@ theorem aexecution_equiv {input : Nat → Nat} {s : AState} {trace : List Event}
       obtain ⟨final, hrun, hfinal⟩ := ih t' heq'
       exact ⟨final, aexecution.aexecution_step a t e t' trace final hstep' hrun, hfinal⟩
 
+/-- Every thread has at most one copy in flight per destination. -/
+def awf (s : AState) : Prop := ∀ t, one_per_dst (s.flights t)
+
+theorem awf_initial (programs : List Code) : awf (ainitial programs) := by
+  intro t f hf
+  simp [ainitial] at hf
+
+theorem aadvance_awf {input : Nat → Nat} {a : AAction} {s : AState} {e : Option Event}
+    {s' : AState} (hwf : awf s) (h : aadvance input a s = some (e, s')) : awf s' := by
+  cases a with
+  | Thread tid =>
+      obtain ⟨c, hc⟩ := athread_code h
+      cases hat : at_async c with
+      | none =>
+          obtain ⟨base', _, rfl⟩ := aplain_base hc hat h
+          exact hwf
+      | some op =>
+          obtain ⟨actors, fs', has, _, rfl⟩ := aasync_view hc hat h
+          intro t
+          show one_per_dst (set_flights tid fs' s.flights t)
+          by_cases ht : t = tid
+          · subst ht
+            rw [set_flights_same]
+            exact async_step_one_per_dst has (hwf t)
+          · rw [set_flights_other _ _ ht]
+            exact hwf t
+  | Release i =>
+      obtain ⟨base', _, rfl⟩ := arelease_base h
+      exact hwf
+  | Copy tid dst land =>
+      obtain ⟨_, o, fs', hcs, _, rfl⟩ := acopy_view h
+      obtain ⟨fl, p, _, _, rfl⟩ := copy_step_view hcs
+      intro t
+      show one_per_dst (set_flights tid (set_phase dst p (s.flights tid)) s.flights t)
+      by_cases ht : t = tid
+      · subst ht
+        rw [set_flights_same]
+        exact set_phase_one_per_dst dst p (hwf t)
+      · rw [set_flights_other _ _ ht]
+        exact hwf t
+
 def aenabled (input : Nat → Nat) (a : AAction) (s : AState) : Prop :=
   ∃ e s', aadvance input a s = some (e, s')
 
@@ -726,7 +962,7 @@ theorem acopy_enabled_frame {input : Nat → Nat} {t d : Nat} {l : Bool} {m m' :
   exact copy_step_build hf' hm'
 
 theorem aenabled_after_distinct {input : Nat → Nat} {a b : AAction} {s : AState}
-    {e : Option Event} {s' : AState} (hneq : a ≠ b) (ha : aenabled input a s)
+    {e : Option Event} {s' : AState} (hneq : a ≠ b) (hwf : awf s) (ha : aenabled input a s)
     (hb : aadvance input b s = some (e, s')) : aenabled input a s' := by
   obtain ⟨⟨m, codes⟩, F⟩ := s
   cases a with
@@ -768,7 +1004,7 @@ theorem aenabled_after_distinct {input : Nat → Nat} {a b : AAction} {s : AStat
                 show async_step codes.length u op
                   (set_flights u (set_phase d p (F u)) F u) = some (actors, set_phase d p fsA)
                 rw [set_flights_same]
-                exact async_step_after_copy p has hf (copy_move_unlanded hm)
+                exact async_step_after_copy p (hwf u) has hf (copy_move_unlanded hm)
           · exact athread_enabled_frame hc hc rfl (set_flights_other _ _ (Ne.symm hut)) hen
   | Release i =>
       obtain ⟨ea, sa, hra⟩ := ha
@@ -826,13 +1062,13 @@ theorem aenabled_after_distinct {input : Nat → Nat} {a b : AAction} {s : AStat
           | some op =>
               obtain ⟨actors, fsA, has, _, rfl⟩ :=
                 aasync_view (st := ⟨⟨m, codes⟩, F⟩) hcu hat hb
-              refine acopy_enabled_frame hlt (replace_thread_length codes u _) ?_ hm
               by_cases hut : u = t
               · subst hut
-                rw [set_flights_same]
-                exact find_flight_after_async has hf (copy_move_unlanded hm)
-              · rw [set_flights_other _ _ (Ne.symm hut)]
-                exact hf
+                obtain ⟨fl', hf', hm'⟩ := copy_move_after_async has hf hm
+                exact acopy_enabled_frame hlt (replace_thread_length codes u _)
+                  (by rw [set_flights_same]; exact hf') hm'
+              · exact acopy_enabled_frame hlt (replace_thread_length codes u _)
+                  (by rw [set_flights_other _ _ (Ne.symm hut)]; exact hf) hm
       | Release i =>
           obtain ⟨_, _, _, rfl⟩ := arelease_view hb
           exact acopy_enabled_frame hlt (release_length i codes) hf hm
@@ -1365,7 +1601,7 @@ theorem swap_copy_plain {t u d : Nat} {l : Bool} {c : Code}
         exact hne
 
 theorem swap_async_copy {t u d : Nat} {l : Bool} {c : Code} {op : AsyncOp}
-    (trace : List Event) (hc : codes[t]? = some c) (hat : at_async c = some op)
+    (trace : List Event) (hwf : ∀ w, one_per_dst (F w)) (hc : codes[t]? = some c) (hat : at_async c = some op)
     (ha : aadvance input (AAction.Thread t) ⟨⟨m, codes⟩, F⟩ = some (e, s1))
     (hb : aadvance input (AAction.Copy u d l) s1 = some (f, s2))
     (hen : aenabled input (AAction.Copy u d l) ⟨⟨m, codes⟩, F⟩)
@@ -1392,8 +1628,8 @@ theorem swap_async_copy {t u d : Nat} {l : Bool} {c : Code} {op : AsyncOp}
   have htlt : t < codes.length := nth_error_Some_lt hc
   by_cases hut : u = t
   · subst hut
-    rw [set_flights_same,
-      copy_step_build (find_flight_after_async has hf (copy_move_unlanded hm)) hm] at hcs
+    obtain ⟨fl', hf', hm'⟩ := copy_move_after_async has hf hm
+    rw [set_flights_same, copy_step_build hf' hm'] at hcs
     simp only [Option.some.injEq, Prod.mk.injEq] at hcs
     obtain ⟨rfl, rfl⟩ := hcs
     refine ⟨⟨⟨effect (some o0) m, codes⟩, set_flights u (set_phase d p (F u)) F⟩,
@@ -1407,7 +1643,7 @@ theorem swap_async_copy {t u d : Nat} {l : Bool} {c : Code} {op : AsyncOp}
       show async_step codes.length u op (set_flights u (set_phase d p (F u)) F u) =
         some (actors, set_phase d p fsA)
       rw [set_flights_same]
-      exact async_step_after_copy p has hf (copy_move_unlanded hm)
+      exact async_step_after_copy p (hwf u) has hf (copy_move_unlanded hm)
     · refine ⟨⟨rfl, fun _ => rfl⟩, ?_⟩
       show set_flights u (set_phase d p fsA) (set_flights u fsA F) =
         set_flights u (set_phase d p fsA) (set_flights u (set_phase d p (F u)) F)
@@ -1419,7 +1655,7 @@ theorem swap_async_copy {t u d : Nat} {l : Bool} {c : Code} {op : AsyncOp}
       apply independent_sym
       apply independent_memory_link
       rw [copy_move_owner hm]
-      exact async_actors_fresh hlt has hf (copy_move_unlanded hm)
+      exact async_actors_fresh hlt (hwf u) has hf (copy_move_unlanded hm)
   · rw [set_flights_other _ _ hut, copy_step_build hf hm] at hcs
     simp only [Option.some.injEq, Prod.mk.injEq] at hcs
     obtain ⟨rfl, rfl⟩ := hcs
@@ -1448,7 +1684,7 @@ theorem swap_async_copy {t u d : Nat} {l : Bool} {c : Code} {op : AsyncOp}
       exact (async_actors_other htlt hlt (Ne.symm hut) has).2 d
 
 theorem swap_copy_async {t u d : Nat} {l : Bool} {c : Code} {op : AsyncOp}
-    (trace : List Event) (hc : codes[t]? = some c) (hat : at_async c = some op)
+    (trace : List Event) (hwf : ∀ w, one_per_dst (F w)) (hc : codes[t]? = some c) (hat : at_async c = some op)
     (ha : aadvance input (AAction.Copy u d l) ⟨⟨m, codes⟩, F⟩ = some (e, s1))
     (hb : aadvance input (AAction.Thread t) s1 = some (f, s2))
     (hen : aenabled input (AAction.Thread t) ⟨⟨m, codes⟩, F⟩)
@@ -1472,7 +1708,7 @@ theorem swap_copy_async {t u d : Nat} {l : Bool} {c : Code} {op : AsyncOp}
   have htlt : t < codes.length := nth_error_Some_lt hc
   by_cases hut : u = t
   · subst hut
-    rw [set_flights_same, async_step_after_copy p has0 hf (copy_move_unlanded hm)] at has1
+    rw [set_flights_same, async_step_after_copy p (hwf u) has0 hf (copy_move_unlanded hm)] at has1
     simp only [Option.some.injEq, Prod.mk.injEq] at has1
     obtain ⟨rfl, rfl⟩ := has1
     refine ⟨⟨⟨m, replace_thread u (pass_async c) codes⟩, set_flights u fsA0 F⟩,
@@ -1488,7 +1724,8 @@ theorem swap_copy_async {t u d : Nat} {l : Bool} {c : Code} {op : AsyncOp}
       · show copy_step input m (agent (replace_thread u (pass_async c) codes).length u d) d l
           (set_flights u fsA0 F u) = some (o2, set_phase d p fsA0)
         rw [replace_thread_length, set_flights_same]
-        exact copy_step_build (find_flight_after_async has0 hf (copy_move_unlanded hm)) hm
+        obtain ⟨fl', hf', hm'⟩ := copy_move_after_async has0 hf hm
+        exact copy_step_build hf' hm'
     · refine ⟨⟨rfl, fun _ => rfl⟩, ?_⟩
       show set_flights u (set_phase d p fsA0) (set_flights u (set_phase d p (F u)) F) =
         set_flights u (set_phase d p fsA0) (set_flights u fsA0 F)
@@ -1499,7 +1736,7 @@ theorem swap_copy_async {t u d : Nat} {l : Bool} {c : Code} {op : AsyncOp}
       cases hy
       apply independent_memory_link
       rw [copy_move_owner hm]
-      exact async_actors_fresh hlt has0 hf (copy_move_unlanded hm)
+      exact async_actors_fresh hlt (hwf u) has0 hf (copy_move_unlanded hm)
   · rw [set_flights_other _ _ (Ne.symm hut), has0] at has1
     simp only [Option.some.injEq, Prod.mk.injEq] at has1
     obtain ⟨rfl, rfl⟩ := has1
@@ -1675,7 +1912,7 @@ end Swaps
 
 theorem asteps_swap_actions {input : Nat → Nat} {a b : AAction} {s : AState}
     {e : Option Event} {s1 : AState} {f : Option Event} {s2 : AState} (trace : List Event)
-    (hneq : a ≠ b)
+    (hneq : a ≠ b) (hwf : awf s)
     (ha : aadvance input a s = some (e, s1))
     (hb : aadvance input b s1 = some (f, s2)) (henabled : aenabled input b s)
     (hdrf : MemDRF (emit_event e (emit_event f trace))) :
@@ -1707,7 +1944,7 @@ theorem asteps_swap_actions {input : Nat → Nat} {a b : AAction} {s : AState}
       | Copy u d l =>
           cases hat : at_async c with
           | none => exact swap_plain_copy trace hc hat ha hb hdrf
-          | some op => exact swap_async_copy trace hc hat ha hb henabled hdrf
+          | some op => exact swap_async_copy trace hwf hc hat ha hb henabled hdrf
   | Release i =>
       cases b with
       | Thread u =>
@@ -1728,7 +1965,7 @@ theorem asteps_swap_actions {input : Nat → Nat} {a b : AAction} {s : AState}
           have hcu : codes[u]? = some cu := hcu
           cases hatu : at_async cu with
           | none => exact swap_copy_plain trace hcu hatu ha hb hdrf
-          | some op => exact swap_copy_async trace hcu hatu ha hb ⟨e0, s0, h0⟩ hdrf
+          | some op => exact swap_copy_async trace hwf hcu hatu ha hb ⟨e0, s0, h0⟩ hdrf
       | Release i => exact swap_copy_release trace ha hb hdrf
       | Copy u d' l' => exact swap_copy_copy trace hneq ha hb henabled hdrf
 
@@ -1737,30 +1974,30 @@ theorem asteps_swap_actions {input : Nat → Nat} {a b : AAction} {s : AState}
 /-- Move an enabled action to the front of a completed DRF execution. -/
 theorem apull_enabled {input : Nat → Nat} {s : AState} {trace : List Event} {last : AState}
     (hexec : aexecution input s trace last) :
-    afinished last → MemDRF trace → ∀ a, aenabled input a s →
+    awf s → afinished last → MemDRF trace → ∀ a, aenabled input a s →
     ∃ e s' tail final,
       aadvance input a s = some (e, s') ∧
       aexecution input s' tail final ∧ afinished final ∧
       astate_equiv input last final ∧ reorders trace (emit_event e tail) := by
   induction hexec with
   | aexecution_refl s =>
-      intro hdone _ a henabled
+      intro _ hdone _ a henabled
       exact absurd henabled (afinished_not_enabled hdone)
   | aexecution_step b s e s1 trace last hstep hexec ih =>
-      intro hdone hdrf a henabled
+      intro hwf hdone hdrf a henabled
       by_cases hba : b = a
       · subst hba
         exact ⟨e, s1, trace, last, hstep, hexec, hdone, astate_equiv_refl input last,
           reorders.reorders_refl _⟩
       · have hnext : aenabled input a s1 :=
-          aenabled_after_distinct (fun h => hba h.symm) henabled hstep
+          aenabled_after_distinct (fun h => hba h.symm) hwf henabled hstep
         have htail : MemDRF trace := memory_drf_emit_tail hdrf
         obtain ⟨f, s1', tail, final, hfirst, hrest, hfinished, hequiv, horder⟩ :=
-          ih hdone htail a hnext
+          ih (aadvance_awf hwf hstep) hdone htail a hnext
         have hreordered : MemDRF (emit_event e (emit_event f tail)) :=
           reorders_memory_drf (reorders_emit e horder) hdrf
         obtain ⟨s0', s2', hfront, hsecond, hsame, hswap⟩ :=
-          asteps_swap_actions tail hba hstep hfirst henabled hreordered
+          asteps_swap_actions tail hba hwf hstep hfirst henabled hreordered
         obtain ⟨final', hrest', hfinal⟩ := aexecution_equiv hrest s2' hsame
         refine ⟨f, s0', emit_event e tail, final', hfront,
           aexecution.aexecution_step b s0' e s2' tail final' hsecond hrest',
@@ -1779,7 +2016,7 @@ theorem afinished_execution {input : Nat → Nat} {s : AState} {trace : List Eve
 one. -/
 theorem aprefix_agreement {input : Nat → Nat} {s : AState} {trace : List Event}
     {last : AState} (htarget : aexecution input s trace last) :
-    ∀ reference_trace reference_last,
+    awf s → ∀ reference_trace reference_last,
       aexecution input s reference_trace reference_last →
       afinished reference_last → MemDRF reference_trace →
       ∃ rest final,
@@ -1788,19 +2025,19 @@ theorem aprefix_agreement {input : Nat → Nat} {s : AState} {trace : List Event
         reorders reference_trace (trace ++ rest) := by
   induction htarget with
   | aexecution_refl s =>
-      intro rt rl href hrefdone _
+      intro _ rt rl href hrefdone _
       exact ⟨rt, rl, href, hrefdone, astate_equiv_refl input rl, reorders.reorders_refl _⟩
   | aexecution_step a s e s' trace last hstep _ ih =>
-      intro rt rl href hrefdone hdrf
+      intro hwf rt rl href hrefdone hdrf
       have henabled : aenabled input a s := ⟨e, s', hstep⟩
       obtain ⟨f, next, tail, final, hfront, hrest, hfinished, hequiv, horder⟩ :=
-        apull_enabled href hrefdone hdrf a henabled
+        apull_enabled href hwf hrefdone hdrf a henabled
       rw [hstep] at hfront
       simp only [Option.some.injEq, Prod.mk.injEq] at hfront
       obtain ⟨rfl, rfl⟩ := hfront
       have htail : MemDRF tail := memory_drf_emit_tail (reorders_memory_drf horder hdrf)
       obtain ⟨rest, final', hcomplete, hdone, hequiv', horder'⟩ :=
-        ih tail final hrest hfinished htail
+        ih (aadvance_awf hwf hstep) tail final hrest hfinished htail
       refine ⟨rest, final', hcomplete, hdone, astate_equiv_trans hequiv hequiv', ?_⟩
       rw [← emit_event_app]
       exact reorders.reorders_trans _ _ _ horder (reorders_emit _ horder')
@@ -1808,13 +2045,13 @@ theorem aprefix_agreement {input : Nat → Nat} {s : AState} {trace : List Event
 /-- Every completed execution of the reference, under any schedule, is a
 reordering of a completed memory-DRF one, and ends in the same state. -/
 theorem acompleted_agreement {input : Nat → Nat} {s : AState} {trace : List Event}
-    {last : AState} (htarget : aexecution input s trace last) (hdone : afinished last)
+    {last : AState} (hwf : awf s) (htarget : aexecution input s trace last) (hdone : afinished last)
     {reference_trace : List Event} {reference_last : AState}
     (href : aexecution input s reference_trace reference_last)
     (hrefdone : afinished reference_last) (hdrf : MemDRF reference_trace) :
     astate_equiv input reference_last last ∧ reorders reference_trace trace := by
   obtain ⟨rest, final, hcomplete, _, hequiv, horder⟩ :=
-    aprefix_agreement htarget _ _ href hrefdone hdrf
+    aprefix_agreement htarget hwf _ _ href hrefdone hdrf
   obtain ⟨rfl, rfl⟩ := afinished_execution hdone hcomplete
   rw [List.append_nil] at horder
   exact ⟨hequiv, horder⟩

@@ -307,7 +307,8 @@ theorem load_publish_ordered (input : Nat → Nat) (q : PendingWrite → Bool)
 theorem async_actors_self {n tid : Nat} {op : AsyncOp} {fs : List Flight}
     {actors : List Nat} {fs' : List Flight}
     (h : async_step n tid op fs = some (actors, fs')) : tid ∈ actors := by
-  rcases async_step_cases h with ⟨_, _, _, _, _, _, _, _, rfl, _⟩ | ⟨_, _, rfl, _⟩ <;> simp
+  rcases async_step_cases h with ⟨_, _, _, _, _, _, _, _, rfl, _⟩ | ⟨_, rfl, _⟩ |
+    ⟨_, _, _, rfl, _⟩ <;> simp
 
 theorem find_flight_set_phase_same {d : Nat} {fs : List Flight} {fl : Flight} (p : Phase)
     (h : find_flight d fs = some fl) :
@@ -462,7 +463,7 @@ theorem aprefix_drf {input : Nat → Nat} {programs : List Code}
     (hdone : afinished reference_last) (hdrf : MemDRF reference_trace)
     (hexec : aexecution input (ainitial programs) history s) :
     ∃ rest, MemDRF (history ++ rest) := by
-  obtain ⟨rest, final, _, _, _, horder⟩ := aprefix_agreement hexec _ _ href hdone hdrf
+  obtain ⟨rest, final, _, _, _, horder⟩ := aprefix_agreement hexec (awf_initial programs) _ _ href hdone hdrf
   exact ⟨rest, reorders_memory_drf horder hdrf⟩
 
 /-- A state of the target matches a state of the reference after the same
@@ -602,14 +603,22 @@ theorem adstep_matches {input : Nat → Nat} {programs : List Code}
               · subst htt
                 rw [set_flights_same]
                 rcases async_step_cases has with ⟨_, _, d0, s0, _, _, _, _, _, rfl⟩ |
-                  ⟨_, _, hact_eq, _⟩
+                  ⟨_, _, rfl⟩ | ⟨k, _, _, hact_eq, rfl⟩
                 · exact ⟨fl, find_flight_append _ hf, hp⟩
-                · exfalso
-                  apply hin
-                  rw [hown, hact_eq]
-                  refine List.mem_cons_of_mem _
-                    (List.mem_map.mpr ⟨fl, (find_flight_mem hf).1, ?_⟩)
-                  rw [(find_flight_mem hf).2]
+                · refine ⟨commit_flight fl, ?_, hp⟩
+                  rw [find_flight_map_commit, hf]
+                  rfl
+                · refine ⟨fl, find_flight_filter _ hf ?_, hp⟩
+                  show (!awaited k fl) = true
+                  cases haw : awaited k fl with
+                  | false => rfl
+                  | true =>
+                      exfalso
+                      apply hin
+                      rw [hown, hact_eq]
+                      refine List.mem_cons_of_mem _ (List.mem_map.mpr
+                        ⟨fl, List.mem_filter.mpr ⟨(find_flight_mem hf).1, haw⟩, ?_⟩)
+                      rw [(find_flight_mem hf).2]
               · rw [set_flights_other _ _ htt]
                 exact ⟨fl, hf, hp⟩
       | none =>
@@ -839,7 +848,7 @@ theorem async_immediate_agreement {programs : List Code} {fuel : Nat} {input : N
     (htarget : aexecution input (ainitial programs) trace last) (hdone : afinished last) :
     same_observations input reference_trace reference_last.base trace last.base := by
   obtain ⟨_, href, hrefdone⟩ := arun_sound hrun
-  obtain ⟨hequiv, horder⟩ := acompleted_agreement htarget hdone href hrefdone hdrf
+  obtain ⟨hequiv, horder⟩ := acompleted_agreement (awf_initial programs) htarget hdone href hrefdone hdrf
   exact ⟨fun i => reorders_groups_at horder i, fun tid => reorders_read_history horder tid,
     fun a => hequiv.1.2 a⟩
 
@@ -866,7 +875,7 @@ theorem async_agreement : AsyncGuarantee := by
       apply hnof
       rw [hcodes]
       exact hlt
-  obtain ⟨hequiv, horder⟩ := acompleted_agreement hsso hfin href hrefdone hdrf
+  obtain ⟨hequiv, horder⟩ := acompleted_agreement (awf_initial programs) hsso hfin href hrefdone hdrf
   refine ⟨fun i => reorders_groups_at horder i, fun tid => reorders_read_history horder tid,
     ?_⟩
   intro a

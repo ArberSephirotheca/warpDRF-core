@@ -39,7 +39,8 @@ theorem sites_subst (c : Code) (x : Var) (value : NExp) :
   | Local y f args body ih => by_cases h : x = y <;> simp [subst, sites, h, ih]
   | Return => rfl
   | Issue _ _ => rfl
-  | Await => rfl
+  | Commit => rfl
+  | Await _ => rfl
 
 theorem static_subst (c : Code) (x : Var) (value : NExp) :
     static (subst x value c) = static c := by
@@ -58,7 +59,8 @@ theorem static_subst (c : Code) (x : Var) (value : NExp) :
   | Local y f args body ih => by_cases h : x = y <;> simp [subst, static, h, ih]
   | Return => rfl
   | Issue _ _ => rfl
-  | Await => rfl
+  | Commit => rfl
+  | Await _ => rfl
 
 theorem reach_sites : ∀ (c : Code) {s : Site} {w : List Nat},
     reach c s w = true → s ∈ sites c := by
@@ -126,7 +128,8 @@ theorem reach_sites : ∀ (c : Code) {s : Site} {w : List Nat},
       exact ih h
   | Return => intro s w h; simp [reach] at h
   | Issue _ _ => intro s w h; simp [reach] at h
-  | Await => intro s w h; simp [reach] at h
+  | Commit => intro s w h; simp [reach] at h
+  | Await _ => intro s w h; simp [reach] at h
 
 theorem step_sites : ∀ (c : Code) {tid : Nat} {input : Nat → Nat} {m : Mem}
     {e : Option Observation} {m' : Mem} {c' : Code},
@@ -221,7 +224,8 @@ theorem step_sites : ∀ (c : Code) {tid : Nat} {input : Nat → Nat} {m : Mem}
           simpa [sites] using ha
   | Return => intro tid input m e m' c' h; simp [step] at h
   | Issue _ _ => intro tid input m e m' c' h; simp [step] at h
-  | Await => intro tid input m e m' c' h; simp [step] at h
+  | Commit => intro tid input m e m' c' h; simp [step] at h
+  | Await _ => intro tid input m e m' c' h; simp [step] at h
 
 theorem resume_sites : ∀ (c : Code) (r : Nat)
     {x : Instance × List Nat × (List (Nat × List Nat) → Nat → Nat)},
@@ -275,7 +279,8 @@ def ws : Code → Prop
       static (Local x f args body) = true ∧ (sites (Local x f args body)).Nodup
   | Return => static Return = true ∧ (sites Return).Nodup
   | Issue dst src => static (Issue dst src) = true ∧ (sites (Issue dst src)).Nodup
-  | Await => static Await = true ∧ (sites Await).Nodup
+  | Commit => static Commit = true ∧ (sites Commit).Nodup
+  | Await n => static (Await n) = true ∧ (sites (Await n)).Nodup
 
 theorem static_ws : ∀ (c : Code), static c = true → (sites c).Nodup → ws c := by
   intro c
@@ -396,7 +401,8 @@ theorem step_ws : ∀ (c : Code) {tid : Nat} {input : Nat → Nat} {m : Mem}
             (by rw [sites_subst]; exact hws.2)
   | Return => intro tid input m e m' c' h; simp [step] at h
   | Issue _ _ => intro tid input m e m' c' h; simp [step] at h
-  | Await => intro tid input m e m' c' h; simp [step] at h
+  | Commit => intro tid input m e m' c' h; simp [step] at h
+  | Await _ => intro tid input m e m' c' h; simp [step] at h
 
 theorem resume_ws : ∀ (c : Code) (r : Nat)
     {x : Instance × List Nat × (List (Nat × List Nat) → Nat → Nat)},

@@ -71,7 +71,8 @@ def reach : Code → Site → List Nat → Bool
   | Skip, _, _ => false
   | Return, _, _ => false
   | Issue _ _, _, _ => false
-  | Await, _, _ => false
+  | Commit, _, _ => false
+  | Await _, _, _ => false
 
 theorem reach_subst (c : Code) (x : Var) (value : NExp) (s : Site) (w : List Nat) :
     reach (subst x value c) s w = reach c s w := by
@@ -90,7 +91,8 @@ theorem reach_subst (c : Code) (x : Var) (value : NExp) (s : Site) (w : List Nat
   | Local y f args body ih => by_cases h : x = y <;> simp [subst, reach, h, ih]
   | Return => rfl
   | Issue _ _ => simp [subst, reach]
-  | Await => rfl
+  | Commit => rfl
+  | Await _ => rfl
 
 /-- A thread waits at a collective when it is its next instruction. The
 instance records the iterations it is in; the thread also supplies a value
@@ -287,7 +289,8 @@ theorem step_reach : ∀ (c : Code) {tid : Nat} {input : Nat → Nat} {m : Mem}
           simpa [reach] using hr
   | Return => intro tid input m e m' c' s w h; simp [step] at h
   | Issue _ _ => intro tid input m e m' c' s w h; simp [step] at h
-  | Await => intro tid input m e m' c' s w h; simp [step] at h
+  | Commit => intro tid input m e m' c' s w h; simp [step] at h
+  | Await _ => intro tid input m e m' c' s w h; simp [step] at h
 
 /-- Releasing a collective drops only the collective itself. -/
 theorem resume_reach : ∀ (c : Code) (r : Nat)

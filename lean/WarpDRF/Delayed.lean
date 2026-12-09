@@ -497,7 +497,8 @@ theorem step_access : ∀ (c : Code) {tid : Nat} {input : Nat → Nat} {ma mb : 
           rfl
   | Return => intro tid input ma mb e ma' ca f mb' cb h1; simp [step] at h1
   | Issue _ _ => intro tid input ma mb e ma' ca f mb' cb h1; simp [step] at h1
-  | Await => intro tid input ma mb e ma' ca f mb' cb h1; simp [step] at h1
+  | Commit => intro tid input ma mb e ma' ca f mb' cb h1; simp [step] at h1
+  | Await _ => intro tid input ma mb e ma' ca f mb' cb h1; simp [step] at h1
 
 theorem execution_append {input : Nat → Nat} {s : State} {h1 : List Event} {m : State}
     (H1 : execution input s h1 m) :

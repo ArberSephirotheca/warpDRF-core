@@ -4,12 +4,16 @@ import WarpDRF.Check
 /-
 Asynchronous copies (`cp.async`), which the Rocq development does not have.
 
-`Issue dst src` starts a copy of cell `src` to cell `dst`; `Await` waits for
-every copy its thread has issued. A copy in flight is an agent of its own:
-it reads the source, then writes the destination, at any time between the
-issue and the await. In a trace the agent's two accesses are memory events
-owned by the agent, the issue is a link between the thread and the agent,
-and the await a link between the thread and the agents it completes. So
+`Issue dst src` starts a copy of cell `src` to cell `dst`
+(`cp.async`). `Commit` closes the group of the copies its thread has issued
+since its last `Commit` (`cp.async.commit_group`), and `Await n` waits for
+the copies of every closed group of its thread but the most recent `n`
+(`cp.async.wait_group n`). A copy in flight is an agent of its own: it reads
+the source, then writes the destination, at any time between the issue and
+the await that waits for it. In a trace the agent's two accesses are memory
+events owned by the agent, the issue is a link between the thread and the
+agent, and the await a link between the thread and the agents it completes.
+(A `Commit` leaves a link of the thread with nobody, which orders nothing.) So
 happens-before places a copy after what precedes its issue and before what
 follows its await, and nowhere else, and memory DRF of the reference trace,
 unchanged, says that an access that conflicts with a copy is ordered before
@@ -38,11 +42,14 @@ inductive Phase where
   | landed
   deriving DecidableEq, Repr
 
-/-- A copy in flight. A thread has at most one per destination. -/
+/-- A copy in flight. A thread has at most one per destination. `group` is
+`none` while the copy's group is open, and then the number of groups that
+its thread has closed after the copy's own. -/
 structure Flight where
   dst : Nat
   src : Nat
   phase : Phase
+  group : Option Nat
   deriving DecidableEq, Repr
 
 /-- The actor of the copy that thread `tid` issued to cell `dst`, in a warp
@@ -59,14 +66,30 @@ def set_flights (tid : Nat) (fs : List Flight) (flights : Nat → List Flight) :
     Nat → List Flight :=
   fun u => if u = tid then fs else flights u
 
+/-- `Commit` closes the open group: its copies are now of the most recent
+group, and every closed group is one group older. -/
+def commit_flight (f : Flight) : Flight :=
+  { f with group := match f.group with
+                    | none => some 0
+                    | some k => some (k + 1) }
+
+/-- Is the copy one that `Await n` waits for: of a closed group that is not
+among the most recent `n`? -/
+def awaited (n : Nat) (f : Flight) : Bool :=
+  match f.group with
+  | some k => decide (n ≤ k)
+  | none => false
+
 inductive AsyncOp where
   | issue (dst src : NExp)
-  | await
+  | commit
+  | await (n : Nat)
 
 /-- The asynchronous statement a thread is at, if any. -/
 def at_async : Code → Option AsyncOp
   | Issue dst src => some (AsyncOp.issue dst src)
-  | Await => some AsyncOp.await
+  | Commit => some AsyncOp.commit
+  | Await n => some (AsyncOp.await n)
   | Code.Seq first _ => at_async first
   | Iter _ rest _ => at_async rest
   | _ => none
@@ -74,15 +97,17 @@ def at_async : Code → Option AsyncOp
 /-- The code after that statement. -/
 def pass_async : Code → Code
   | Issue _ _ => Skip
-  | Await => Skip
+  | Commit => Skip
+  | Await _ => Skip
   | Code.Seq first rest => Code.Seq (pass_async first) rest
   | Iter k rest body => Iter k (pass_async rest) body
   | c => c
 
 /-- The step of a thread at an asynchronous statement: the actors of its
-link and the thread's copies after it. An issue adds a copy; it is not
-enabled while the thread has a copy to the same destination. An await is
-enabled once every copy of the thread has landed, and completes them. -/
+link and the thread's copies after it. An issue adds a copy to the open
+group; it is not enabled while the thread has a copy to the same
+destination. A commit closes the open group. An await is enabled once every
+copy it waits for has landed, and completes them. -/
 def async_step (n tid : Nat) (op : AsyncOp) (fs : List Flight) :
     Option (List Nat × List Flight) :=
   match op with
@@ -90,11 +115,13 @@ def async_step (n tid : Nat) (op : AsyncOp) (fs : List Flight) :
       match n_step tid dst, n_step tid src with
       | some d, some s =>
           if fs.any (fun f => f.dst == d) then none
-          else some ([tid, agent n tid d], fs ++ [⟨d, s, Phase.issued⟩])
+          else some ([tid, agent n tid d], fs ++ [⟨d, s, Phase.issued, none⟩])
       | _, _ => none
-  | AsyncOp.await =>
-      if fs.all (fun f => f.phase == Phase.landed) then
-        some (tid :: fs.map (fun f => agent n tid f.dst), [])
+  | AsyncOp.commit => some ([tid], fs.map commit_flight)
+  | AsyncOp.await k =>
+      if (fs.filter (awaited k)).all (fun f => f.phase == Phase.landed) then
+        some (tid :: (fs.filter (awaited k)).map (fun f => agent n tid f.dst),
+          fs.filter (fun f => !awaited k f))
       else none
 
 /-- One step of a copy, on memory `m`: its access and its next phase. The

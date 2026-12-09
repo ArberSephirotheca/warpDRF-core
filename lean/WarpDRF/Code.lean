@@ -20,8 +20,9 @@ waits as `Wait n sync full f values x body`. Source programs use `Loop` and
 `Prim`; `Iter` and `Wait` appear as they run.
 
 `Issue dst src` starts an asynchronous copy of the cell `src` to the cell
-`dst`, and `Await` waits for the copies its thread has issued. They are not
-in the Rocq development. A thread does not step past them by itself: in the
+`dst`, `Commit` closes the group of the copies its thread has issued since
+its last `Commit`, and `Await n` waits for the copies of every closed group
+of its thread but the most recent `n`. They are not in the Rocq development. A thread does not step past them by itself: in the
 model of this file and of `Model` they block, and `Async` gives them their
 meaning.
 -/
@@ -47,7 +48,8 @@ inductive Code where
   | Local : Var → (List Nat → Nat) → List NExp → Code → Code
   | Return : Code
   | Issue : NExp → NExp → Code
-  | Await : Code
+  | Commit : Code
+  | Await : Nat → Code
 
 open Code
 
@@ -95,7 +97,8 @@ def subst (x : Var) (v : NExp) : Code → Code
       Local y f (args.map (n_subst x v)) (if x = y then body else subst x v body)
   | Return => Return
   | Issue dst src => Issue (n_subst x v dst) (n_subst x v src)
-  | Await => Await
+  | Commit => Commit
+  | Await n => Await n
 
 /-- One step of one thread. A `Break` or `Continue` drops the rest of its
 sequence and ends the innermost iteration; the loop then exits or starts the
@@ -153,7 +156,8 @@ def step (tid : Nat) (input : Nat → Nat) (m : Mem) :
   | Skip => none
   | Return => none
   | Issue _ _ => none
-  | Await => none
+  | Commit => none
+  | Await _ => none
 
 /-- Codes that end an iteration or a sequence rather than step. -/
 def ender : Code → Bool
@@ -353,7 +357,8 @@ theorem step_replay : ∀ (c : Code) {tid : Nat} {input : Nat → Nat} {m : Mem}
           rfl
   | Return => intro tid input m e m' c' h; simp [step] at h
   | Issue _ _ => intro tid input m e m' c' h; simp [step] at h
-  | Await => intro tid input m e m' c' h; simp [step] at h
+  | Commit => intro tid input m e m' c' h; simp [step] at h
+  | Await _ => intro tid input m e m' c' h; simp [step] at h
 
 theorem step_equiv {tid : Nat} {input : Nat → Nat} {m n : Mem} {c : Code}
     {e : Option Observation} {m' : Mem} {c' : Code}
@@ -451,7 +456,8 @@ theorem step_enabled_memory : ∀ (c : Code) {tid : Nat} {input : Nat → Nat} {
       | some vs => simp only [step, harg]; exact ⟨_, _, _, rfl⟩
   | Return => intro tid input m e m' c' other h; simp [step] at h
   | Issue _ _ => intro tid input m e m' c' other h; simp [step] at h
-  | Await => intro tid input m e m' c' other h; simp [step] at h
+  | Commit => intro tid input m e m' c' other h; simp [step] at h
+  | Await _ => intro tid input m e m' c' other h; simp [step] at h
 
 /-! Thread lists. -/
 

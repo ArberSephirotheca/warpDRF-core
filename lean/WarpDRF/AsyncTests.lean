@@ -21,6 +21,9 @@ def ramp (a : Nat) : Nat := a + 7
 
 def r_var : Var := Var.variable "r"
 
+/-- Wait for every copy the thread has issued (`cp.async.wait_all`). -/
+def AwaitAll : Code := Code.Seq Commit (Await 0)
+
 /-- What a thread reads, and two cells of the final memory, in every
 completed run of the target. -/
 theorem async_result (fuel : Nat) {programs : List Code} {tid : Nat}
@@ -81,12 +84,12 @@ theorem async_race_found (late : Bool) {programs : List Code} {tid : Nat}
 
 /-! Accepted kernels. -/
 
-/-- Each thread copies its own cell into its slot, awaits the copy, meets the
-other thread at a barrier, and reads the other thread's slot. The await
+/-- Each thread copies its own cell into its slot, waits for the copy, meets
+the other thread at a barrier, and reads the other thread's slot. The await
 makes the copy the thread's own; the barrier publishes it. -/
 def pipeline_thread : Code :=
   Code.Seq (Issue (NBin NPlus (NNum 100) NTid) NTid)
-    (Code.Seq Await
+    (Code.Seq AwaitAll
       (Code.Seq (Barrier 1) (Read r_var (NBin NMinus (NNum 101) NTid) Skip)))
 
 def pipeline : List Code := [pipeline_thread, pipeline_thread]
@@ -108,7 +111,7 @@ theorem pipeline_reads : ∀ trace last, async_completed ramp pipeline trace las
 the issuer's own pending write. -/
 def own_write : List Code :=
   [Code.Seq (Write (NNum 0) (NNum 5))
-     (Code.Seq (Issue (NNum 100) (NNum 0)) (Code.Seq Await (Barrier 1))),
+     (Code.Seq (Issue (NNum 100) (NNum 0)) (Code.Seq AwaitAll (Barrier 1))),
    Code.Seq (Barrier 1) (Read r_var (NNum 100) Skip)]
 
 theorem own_write_completes : ∃ trace last, async_completed ramp own_write trace last :=
@@ -122,9 +125,9 @@ theorem own_write_reads : ∀ trace last, async_completed ramp own_write trace l
 /-- A second copy reads the destination of the first one after its await. -/
 def chained_ok : List Code :=
   [Code.Seq (Issue (NNum 100) (NNum 0))
-     (Code.Seq Await
+     (Code.Seq AwaitAll
        (Code.Seq (Issue (NNum 101) (NNum 100))
-         (Code.Seq Await (Read r_var (NNum 101) Skip))))]
+         (Code.Seq AwaitAll (Read r_var (NNum 101) Skip))))]
 
 theorem chained_ok_completes : ∃ trace last, async_completed ramp chained_ok trace last :=
   async_completes true 100 (by decide +kernel)
@@ -134,12 +137,76 @@ theorem chained_ok_reads : ∀ trace last, async_completed ramp chained_ok trace
     load ramp last.memory 100 = 7 ∧ load ramp last.memory 101 = 7 :=
   fun _ _ hdone => async_result 100 (by decide +kernel) hdone
 
+/-- Two groups in flight, as in a loop that fetches one tile ahead: each
+thread copies into its first slot, commits, copies into its second slot and
+commits. `Await 1` waits for the first group only; after the barrier the
+other thread's first slot can be read. `Await 0` then waits for the second
+group. -/
+def r2_var : Var := Var.variable "r2"
+
+def prefetch_thread (first_read : NExp) : Code :=
+  Code.Seq (Issue (NBin NPlus (NNum 100) NTid) NTid)
+    (Code.Seq Commit
+      (Code.Seq (Issue (NBin NPlus (NNum 200) NTid) (NBin NPlus (NNum 10) NTid))
+        (Code.Seq Commit
+          (Code.Seq (Await 1)
+            (Code.Seq (Barrier 1)
+              (Read r_var first_read
+                (Code.Seq (Await 0)
+                  (Code.Seq (Barrier 2)
+                    (Read r2_var (NBin NMinus (NNum 201) NTid) Skip)))))))))
+
+def prefetch : List Code :=
+  [prefetch_thread (NBin NMinus (NNum 101) NTid), prefetch_thread (NBin NMinus (NNum 101) NTid)]
+
+theorem prefetch_completes : ∃ trace last, async_completed ramp prefetch trace last :=
+  async_completes true 100 (by decide +kernel)
+
+theorem prefetch_reads : ∀ trace last, async_completed ramp prefetch trace last →
+    read_history 0 trace = [⟨av_read 0 101, 8⟩, ⟨av_read 0 201, 18⟩] ∧
+    read_history 1 trace = [⟨av_read 1 100, 7⟩, ⟨av_read 1 200, 17⟩] :=
+  fun _ _ hdone =>
+    ⟨(async_result 100 (tid := 0) (reads := [⟨av_read 0 101, 8⟩, ⟨av_read 0 201, 18⟩])
+        (cell100 := 7) (cell101 := 8) (by decide +kernel) hdone).1,
+     (async_result 100 (tid := 1) (reads := [⟨av_read 1 100, 7⟩, ⟨av_read 1 200, 17⟩])
+        (cell100 := 7) (cell101 := 8) (by decide +kernel) hdone).1⟩
+
 /-! Rejected kernels. -/
+
+/-- The prefetch kernel reading the second slot after `Await 1`: its group
+has not been waited for. -/
+def prefetch_early : List Code :=
+  [prefetch_thread (NBin NMinus (NNum 201) NTid), prefetch_thread (NBin NMinus (NNum 201) NTid)]
+
+theorem prefetch_early_races :
+    async_race prefetch_early 0 [⟨av_read 0 201, 18⟩, ⟨av_read 0 201, 18⟩]
+      [⟨av_read 0 201, 208⟩, ⟨av_read 0 201, 18⟩] :=
+  async_race_found false (by decide +kernel) (by decide +kernel)
+
+/-- An await before the commit does not wait for the copy: its group is
+still open. -/
+def await_before_commit : List Code :=
+  [Code.Seq (Issue (NNum 100) (NNum 0))
+     (Code.Seq (Await 0) (Read r_var (NNum 100) (Code.Seq Commit (Await 0))))]
+
+theorem await_before_commit_races :
+    async_race await_before_commit 0 [⟨av_read 0 100, 7⟩] [⟨av_read 0 100, 107⟩] :=
+  async_race_found false (by decide +kernel) (by decide +kernel)
+
+/-- A copy whose group is never committed is never waited for. -/
+def uncommitted : List Code :=
+  [Code.Seq (Issue (NNum 100) (NNum 0)) (Code.Seq (Await 0) (Read r_var (NNum 100) Skip))]
+
+theorem uncommitted_rejected : arun 100 ramp uncommitted = none := by
+  have h : (arun 100 ramp uncommitted).isSome = false := by decide +kernel
+  cases hrun : arun 100 ramp uncommitted with
+  | none => rfl
+  | some r => rw [hrun] at h; cases h
 
 /-- The issuer reads the destination before the await: it can see the old
 contents. -/
 def read_before_await : List Code :=
-  [Code.Seq (Issue (NNum 100) (NNum 0)) (Code.Seq (Read r_var (NNum 100) Skip) Await)]
+  [Code.Seq (Issue (NNum 100) (NNum 0)) (Code.Seq (Read r_var (NNum 100) Skip) AwaitAll)]
 
 theorem read_before_await_races :
     async_race read_before_await 0 [⟨av_read 0 100, 7⟩] [⟨av_read 0 100, 107⟩] :=
@@ -149,7 +216,7 @@ theorem read_before_await_races :
 the new value. -/
 def reuse_before_await : List Code :=
   [Code.Seq (Issue (NNum 100) (NNum 0))
-     (Code.Seq (Write (NNum 0) (NNum 9)) (Code.Seq Await (Read r_var (NNum 100) Skip)))]
+     (Code.Seq (Write (NNum 0) (NNum 9)) (Code.Seq AwaitAll (Read r_var (NNum 100) Skip)))]
 
 theorem reuse_before_await_races :
     async_race reuse_before_await 0 [⟨av_read 0 100, 7⟩] [⟨av_read 0 100, 9⟩] :=
@@ -157,7 +224,7 @@ theorem reuse_before_await_races :
 
 /-- Another thread reads the destination with no barrier after the await. -/
 def peer_without_barrier : List Code :=
-  [Code.Seq (Issue (NNum 100) (NNum 0)) Await, Read r_var (NNum 100) Skip]
+  [Code.Seq (Issue (NNum 100) (NNum 0)) AwaitAll, Read r_var (NNum 100) Skip]
 
 theorem peer_without_barrier_races :
     async_race peer_without_barrier 1 [⟨av_read 1 100, 7⟩] [⟨av_read 1 100, 107⟩] :=
@@ -166,7 +233,7 @@ theorem peer_without_barrier_races :
 /-- The barrier comes before the await: it does not publish a copy that its
 issuer has not awaited. -/
 def barrier_before_await : List Code :=
-  [Code.Seq (Issue (NNum 100) (NNum 0)) (Code.Seq (Barrier 1) Await),
+  [Code.Seq (Issue (NNum 100) (NNum 0)) (Code.Seq (Barrier 1) AwaitAll),
    Code.Seq (Barrier 1) (Read r_var (NNum 100) Skip)]
 
 theorem barrier_before_await_races :
@@ -177,7 +244,7 @@ theorem barrier_before_await_races :
 flight. -/
 def chained : List Code :=
   [Code.Seq (Issue (NNum 100) (NNum 0))
-     (Code.Seq (Issue (NNum 101) (NNum 100)) (Code.Seq Await (Read r_var (NNum 101) Skip)))]
+     (Code.Seq (Issue (NNum 101) (NNum 100)) (Code.Seq AwaitAll (Read r_var (NNum 101) Skip)))]
 
 theorem chained_races :
     async_race chained 0 [⟨av_read 0 101, 7⟩] [⟨av_read 0 101, 107⟩] :=
@@ -195,7 +262,7 @@ theorem missing_wait_rejected : arun 100 ramp missing_wait = none := by
 
 /-- A second copy to a destination whose first copy is still in flight. -/
 def double_issue : List Code :=
-  [Code.Seq (Issue (NNum 100) (NNum 0)) (Code.Seq (Issue (NNum 100) (NNum 1)) Await)]
+  [Code.Seq (Issue (NNum 100) (NNum 0)) (Code.Seq (Issue (NNum 100) (NNum 1)) AwaitAll)]
 
 theorem double_issue_rejected : arun 100 ramp double_issue = none := by
   have h : (arun 100 ramp double_issue).isSome = false := by decide +kernel

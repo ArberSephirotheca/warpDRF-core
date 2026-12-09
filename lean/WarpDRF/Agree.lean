@@ -216,7 +216,8 @@ def sites : Code → List Site
   | Skip => []
   | Return => []
   | Issue _ _ => []
-  | Await => []
+  | Commit => []
+  | Await _ => []
 
 /-- Source programs: `Iter` and `Wait` are runtime forms. -/
 def static : Code → Bool
@@ -234,7 +235,8 @@ def static : Code → Bool
   | Skip => true
   | Return => true
   | Issue _ _ => true
-  | Await => true
+  | Commit => true
+  | Await _ => true
 
 /-- Distinct sites name distinct collectives: no thread's code names a site
 twice, so a site together with its iteration counts is one dynamic block. -/
